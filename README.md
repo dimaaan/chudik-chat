@@ -110,7 +110,7 @@ wix extension add -g WixToolset.Util.wixext
 ```
 
 Только на самом Mac — нужен Xcode, причём той версии, которую просит воркло́д
-(`_RecommendedXcodeVersion`, сейчас 26.6). При расхождении major.minor сборка
+(`_RecommendedXcodeVersion`, сейчас 27.0). При расхождении major.minor сборка
 падает с E0191: это ошибка, а не предупреждение. На выходе
 `artifacts/Chudik-2.1.0-arm64.dmg` — образ с бандлом и ссылкой на «Программы».
 

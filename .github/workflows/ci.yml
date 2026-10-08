@@ -191,10 +191,14 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  # xcode-27, а не macos-latest: воркло́д maccatalyst 27.0 требует Xcode 27.0,
+  # а на macos-latest (macOS 26) потолок — 26.6. Xcode 27 есть только в этом
+  # образе на macOS 27, и он пока в статусе preview. Когда macOS 27 выйдет
+  # из preview и станет macos-latest, вернуть сюда macos-latest.
   macos:
     name: Образ macOS
     needs: version
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
 
@@ -216,9 +220,11 @@ jobs:
 
       # Версия Xcode — жёсткое требование, а не пожелание: при расхождении
       # major.minor с _RecommendedXcodeVersion воркло́да сборка падает с E0191,
-      # и это именно ошибка. Сейчас воркло́д просит 26.6, и ровно столько стоит
+      # и это именно ошибка. Сейчас воркло́д просит 27.0, и ровно столько стоит
       # на runner'е по умолчанию — но умолчание образа за год уже менялось
-      # трижды, поэтому закрепляем явно. Обновится воркло́д — поменять и здесь.
+      # трижды, поэтому закрепляем явно. Обновится воркло́д — поменять и здесь,
+      # а заодно проверить, есть ли такой Xcode в образе из runs-on: в 2.1 воркло́д
+      # ушёл на 27.0, а на macos-latest его не оказалось вовсе.
       #
       # DEVELOPER_DIR, а не xcode-select: тот требует sudo и меняет состояние
       # машины, а переменная действует ровно на этот шаг. Если названной версии
@@ -226,7 +232,7 @@ jobs:
       # либо E0191 назовёт обе версии и чинить будет по чему.
       - name: Сборка образа
         env:
-          DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
         run: |
           if (-not (Test-Path $env:DEVELOPER_DIR)) {
             Write-Host "::warning::нет $env:DEVELOPER_DIR, берём Xcode по умолчанию"
