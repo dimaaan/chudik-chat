@@ -315,7 +315,7 @@ jobs:
           ## macOS, Apple Silicon
 
           Скачать ``Chudik-$v-arm64.dmg``, открыть и перетащить «Чудик»
-          в «Программы». Нужен Mac на Apple Silicon и macOS 12 или новее:
+          в «Программы». Нужен Mac на Apple Silicon и macOS 14 или новее:
           сборки под Intel нет.
 
           Приложение подписано ad-hoc и не нотаризовано, поэтому при первом

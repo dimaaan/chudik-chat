@@ -36,7 +36,12 @@
 		-->
 		<WindowsPackageType>None</WindowsPackageType>
 
-		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">15.0</SupportedOSPlatformVersion>
+		<!--
+			Mac Catalyst 17.0 — это macOS 14 Sonoma. Ниже не пускает сам воркло́д: с 27.0
+			он отказывает в сборке при минимуме меньше 17.0. До него стояло 15.0, macOS 12.
+			Сборка у нас только под Apple Silicon, а до macOS 14 обновляется любой такой Мак.
+		-->
+		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">17.0</SupportedOSPlatformVersion>
 		<!-- Android 8: ниже нет каналов уведомлений, без которых служба переднего плана не живёт. -->
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">26.0</SupportedOSPlatformVersion>
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.19041.0</SupportedOSPlatformVersion>
