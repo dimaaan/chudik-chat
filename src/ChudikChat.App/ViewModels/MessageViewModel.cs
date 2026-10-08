@@ -17,7 +17,21 @@ public partial class MessageViewModel : ObservableObject
 
     public required bool IsMine { get; init; }
 
-    public string TimeText => At.ToLocalTime().ToString("HH:mm");
+    /// <summary>Сегодняшнее — одним временем, всё, что раньше, — с полной датой.</summary>
+    /// <remarks>
+    /// «Сегодня» сдвигается само, а подпись нет: привязка прочитала её один раз.
+    /// Поэтому при открытии переписки её пересчитывает <see cref="RefreshTimeText"/>.
+    /// </remarks>
+    public string TimeText
+    {
+        get
+        {
+            var local = At.ToLocalTime();
+            return local.Date == DateTime.Today
+                ? local.ToString("HH:mm")
+                : local.ToString("dd.MM.yyyy HH:mm");
+        }
+    }
 
     public string StateText => IsMine
         ? State switch
@@ -28,6 +42,8 @@ public partial class MessageViewModel : ObservableObject
             _ => string.Empty,
         }
         : string.Empty;
+
+    public void RefreshTimeText() => OnPropertyChanged(nameof(TimeText));
 
     public static MessageViewModel From(ChatMessage message) => new()
     {

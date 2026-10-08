@@ -491,10 +491,20 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private static Task ShowAboutAsync() => Shell.Current.GoToAsync("about");
 
+    /// <remarks>
+    /// Подписи времени пересчитываются здесь, при открытии переписки, а не по таймеру.
+    /// Переписка, открытая через полночь, покажет вчерашнее без даты, пока её
+    /// не откроют заново.
+    /// </remarks>
     partial void OnSelectedPeerChanged(PeerViewModel? value)
     {
-        if (value is not null)
-            value.UnreadCount = 0;
+        if (value is null)
+            return;
+
+        value.UnreadCount = 0;
+
+        foreach (var message in value.Messages)
+            message.RefreshTimeText();
     }
 
     // ─── Мелочи ──────────────────────────────────────────────────────────────
