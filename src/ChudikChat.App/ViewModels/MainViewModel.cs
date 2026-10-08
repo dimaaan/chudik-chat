@@ -40,8 +40,8 @@ public partial class MainViewModel : ObservableObject
     {
         _session = session;
 
-        Engine.PeerAppeared += peer => OnUi(() => ApplyPeer(peer, isNew: true));
-        Engine.PeerUpdated += peer => OnUi(() => ApplyPeer(peer, isNew: false));
+        Engine.PeerAppeared += peer => OnUi(() => ApplyPeer(peer));
+        Engine.PeerUpdated += peer => OnUi(() => ApplyPeer(peer));
         Engine.PeerGone += id => OnUi(() => ApplyPeerGone(id));
         Engine.MessageReceived += message => OnUi(() => ApplyIncoming(message));
         Engine.TransferChanged += progress => OnUi(() => ApplyTransfer(progress));
@@ -99,7 +99,14 @@ public partial class MainViewModel : ObservableObject
 
     // ─── События движка ──────────────────────────────────────────────────────
 
-    private void ApplyPeer(PeerSnapshot snapshot, bool isNew)
+    /// <summary>Заводит или обновляет строку собеседника по его объявлению.</summary>
+    /// <remarks>
+    /// Собеседника отсюда не выбираем, даже единственного. В узкой раскладке —
+    /// а на телефоне она всегда — выбор открывает переписку и прячет список,
+    /// и Чудик, запущенный при соседях в сети, встречал бы человека чужим чатом
+    /// вместо списка. С кем говорить, решает человек.
+    /// </remarks>
+    private void ApplyPeer(PeerSnapshot snapshot)
     {
         if (!_byId.ContainsKey(snapshot.Id))
             Reclaim(snapshot);
@@ -111,9 +118,6 @@ public partial class MainViewModel : ObservableObject
         peer.IsOnline = true;
         peer.Platform = snapshot.Platform;
         peer.ApplyAvatar(snapshot.Avatar);
-
-        if (isNew && Peers.Count == 1)
-            SelectedPeer ??= peer;
     }
 
     /// <summary>
