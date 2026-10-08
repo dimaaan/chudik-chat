@@ -717,6 +717,10 @@
                     IsVisible="{Binding HasSelection}"
                     BackgroundColor="{AppThemeBinding Light=#F5F7FA, Dark=#23262B}">
 
+                    <!--
+                        Кнопки прижаты книзу: поле растёт вместе с текстом, и растянутая
+                        на его высоту «Отправить» стала бы синим столбом.
+                    -->
                     <Grid
                         Padding="12,8"
                         ColumnDefinitions="Auto,Auto,*,Auto"
@@ -725,25 +729,39 @@
 
                         <Button
                             Grid.Column="0"
+                            VerticalOptions="End"
                             Style="{StaticResource ToolButton}"
                             Text="Файл"
                             Command="{Binding PickFilesCommand}" />
 
                         <Button
                             Grid.Column="1"
+                            VerticalOptions="End"
                             Style="{StaticResource ToolButton}"
                             Text="Папка"
                             IsVisible="{Binding CanSendFolders}"
                             Command="{Binding PickFolderCommand}" />
 
-                        <Entry
+                        <!--
+                            Editor, а не Entry. Однострочное поле WinUI обрезает вставленный
+                            текст по первому переводу строки, и из скопированного абзаца
+                            уходила одна первая строка. Отправка по Enter переехала
+                            в SendOnEnter: ReturnCommand у Editor нет.
+
+                            Растёт по тексту до семи-восьми строк, дальше прокручивается
+                            внутри: иначе длинная вставка вытеснила бы переписку целиком.
+                        -->
+                        <Editor
+                            x:Name="DraftEditor"
                             Grid.Column="2"
+                            AutoSize="TextChanges"
+                            MaximumHeightRequest="160"
                             Placeholder="Сообщение"
-                            Text="{Binding Draft, Mode=TwoWay}"
-                            ReturnCommand="{Binding SendCommand}" />
+                            Text="{Binding Draft, Mode=TwoWay}" />
 
                         <Button
                             Grid.Column="3"
+                            VerticalOptions="End"
                             Padding="16,6"
                             Text="Отправить"
                             TextColor="White"

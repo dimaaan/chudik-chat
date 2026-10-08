@@ -261,7 +261,11 @@ public partial class MainViewModel : ObservableObject
     private async Task SendAsync()
     {
         var peer = SelectedPeer;
-        var text = Draft.Trim();
+
+        // Поле WinUI хранит перевод строки одиночным \r, а Android переносит
+        // строку по \n. Приводим к \n, чтобы многострочное сообщение с Windows
+        // и на телефоне пришло в несколько строк.
+        var text = Draft.Trim().ReplaceLineEndings("\n");
 
         if (peer is null || !peer.IsOnline || text.Length == 0)
             return;

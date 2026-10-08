@@ -30,6 +30,10 @@ public partial class MainPage : ContentPage
 
         // Нативный обработчик доступен только после того, как создан платформенный вид.
         Loaded += (_, _) => FileDrop.Attach(this, OnFilesDropped);
+
+        // По появлению нативного вида у самого поля: вид создаётся один раз,
+        // и подписка на Enter не задвоится, как бы ни ходили по страницам.
+        DraftEditor.HandlerChanged += (_, _) => SendOnEnter.Attach(DraftEditor, model.SendCommand);
     }
 
     private void OnFilesDropped(IReadOnlyList<string> paths)
