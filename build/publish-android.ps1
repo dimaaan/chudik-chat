@@ -19,11 +19,11 @@
 
 .EXAMPLE
     ./build/publish-android.ps1
-    ./build/publish-android.ps1 -Version 2.1.42 -VersionCode 42
+    ./build/publish-android.ps1 -Version 2.2.42 -VersionCode 42
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '2.1.0',
+    [string]$Version = '2.2.0',
     [int]$VersionCode = 1,
     [string]$JavaHome
 )

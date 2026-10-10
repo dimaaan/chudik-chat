@@ -24,7 +24,7 @@
 		<ApplicationTitle>Чудик</ApplicationTitle>
 		<ApplicationId>com.chudik.chat</ApplicationId>
 
-		<ApplicationDisplayVersion>2.1</ApplicationDisplayVersion>
+		<ApplicationDisplayVersion>2.2</ApplicationDisplayVersion>
 		<ApplicationVersion>1</ApplicationVersion>
 
 		<!--
