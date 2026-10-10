@@ -79,7 +79,7 @@ public sealed record TransferDecision
 {
     public required bool Accepted { get; init; }
 
-    /// <summary>Папка, внутри которой будет создана отдельная папка этой передачи.</summary>
+    /// <summary>Папка, внутри которой принятое раскладывается по папкам собеседников.</summary>
     public string? DestinationRoot { get; init; }
 
     public string? Reason { get; init; }
@@ -111,7 +111,10 @@ public sealed record TransferProgress
 
     public int CompletedEntries { get; init; }
 
-    /// <summary>Куда легло принятое. Заполняется только у входящих.</summary>
+    /// <summary>
+    /// Куда легло принятое: сам файл или папка, уже в папке собеседника.
+    /// Заполняется только у входящих и только когда передача пришла целиком.
+    /// </summary>
     public string? DestinationPath { get; init; }
 
     public string? Error { get; init; }

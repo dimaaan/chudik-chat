@@ -10,15 +10,16 @@ namespace ChudikChat.App.Services;
 /// Показывает принятое по кнопке «Открыть».
 /// </summary>
 /// <remarks>
-/// На Windows и macOS это папка передачи в проводнике или Finder. Сам файл там
+/// На Windows и macOS это папка собеседника в проводнике или Finder. Сам файл там
 /// не открывается намеренно: «открыть» присланный .exe или .app значит запустить его,
-/// а прислать может кто угодно из той же сети.
+/// а прислать может кто угодно из той же сети. Проводник вдобавок выделяет принятое:
+/// в папке собеседника лежит всё, что он присылал, и искать глазами нужное в сотне
+/// фотографий — не дело. Finder так не умеет — NSWorkspace в Mac Catalyst нет.
 ///
 /// На Android одиночный файл открывается сразу — приложением, которое выбрано в системе
-/// для его типа. На телефоне «открыть» значит посмотреть, и папка с единственным файлом
-/// была бы лишним шагом. Принятая папка (их присылают с компьютеров) показывается
-/// в «Файлах», и туда же уходят файлы, которые напрямую не открыть, — подробности
-/// в <c>ShownInFolder</c>.
+/// для его типа. На телефоне «открыть» значит посмотреть, и папка была бы лишним шагом.
+/// Принятая папка (их присылают с компьютеров) показывается в «Файлах», а файлы, которые
+/// напрямую не открыть, — папкой собеседника там же; подробности в <c>ShownInFolder</c>.
 ///
 /// <c>file://</c> на Android не годится ни для того, ни для другого: с Android 7 такой
 /// адрес в интенте — это FileUriExposedException. Кнопка так и молчала: ошибка уходила
@@ -26,14 +27,18 @@ namespace ChudikChat.App.Services;
 /// </remarks>
 public static class ReceivedLauncher
 {
-    /// <param name="destination">Папка передачи — <c>TransferProgress.DestinationPath</c>.</param>
-    public static Task OpenAsync(string destination)
+    /// <param name="received">Принятый файл или папка — <c>TransferProgress.DestinationPath</c>.</param>
+    public static Task OpenAsync(string received)
     {
 #if ANDROID
-        Open(destination);
+        Open(received);
+        return Task.CompletedTask;
+#elif WINDOWS
+        // Через запятую и в кавычках: так /select понимает пути с пробелами и запятыми.
+        System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{received}\"")?.Dispose();
         return Task.CompletedTask;
 #else
-        return Launcher.Default.OpenAsync(new Uri($"file://{destination}"));
+        return Launcher.Default.OpenAsync(new Uri($"file://{Path.GetDirectoryName(received)}"));
 #endif
     }
 
@@ -64,42 +69,26 @@ public static class ReceivedLauncher
 
     /// <remarks>
     /// Каждая следующая попытка — на случай, когда не вышла предыдущая. Файл напрямую
-    /// не открыть или нечем — показываем его папку: в «Файлах» его хотя бы видно, и там же
-    /// им можно поделиться. Папку так не открыть — она вне основного хранилища или «Файлы»
-    /// заменены чем-то, что таких адресов не понимает, — показываем «Загрузки» целиком,
-    /// штатным интентом DownloadManager. Не вышло и это — исключение уходит наверх,
-    /// в строку состояния.
+    /// не открыть или нечем — показываем его папку, то есть папку собеседника: в «Файлах»
+    /// его хотя бы видно, и там же им можно поделиться. Папку так не открыть — она вне
+    /// основного хранилища или «Файлы» заменены чем-то, что таких адресов не понимает, —
+    /// показываем «Загрузки» целиком, штатным интентом DownloadManager. Не вышло и это —
+    /// исключение уходит наверх, в строку состояния.
+    ///
+    /// Вид передачи до кнопки не доезжает, поэтому файл это или папка, спрашиваем у диска.
     /// </remarks>
-    private static void Open(string destination)
+    private static void Open(string received)
     {
-        if (SingleFile(destination) is { } file && FileIntent(file) is { } view && TryStart(view))
+        var isFile = File.Exists(received);
+
+        if (isFile && FileIntent(received) is { } view && TryStart(view))
             return;
 
-        if (FolderIntent(destination) is { } folder && TryStart(folder))
+        var shown = isFile ? Path.GetDirectoryName(received) : received;
+        if (shown is not null && FolderIntent(shown) is { } folder && TryStart(folder))
             return;
 
         Start(new Intent(global::Android.App.DownloadManager.ActionViewDownloads));
-    }
-
-    /// <summary>
-    /// Путь к файлу, если передача — один файл. null, если это папка.
-    /// </summary>
-    /// <remarks>
-    /// Спрашиваем у диска: вид передачи до кнопки не доезжает, а папка передачи создаётся
-    /// пустой и принадлежит ей одной, так что единственный файл в ней — это и есть
-    /// присланное.
-    /// </remarks>
-    private static string? SingleFile(string destination)
-    {
-        try
-        {
-            var entries = Directory.GetFileSystemEntries(destination);
-            return entries.Length == 1 && File.Exists(entries[0]) ? entries[0] : null;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
     }
 
     private static Intent? FileIntent(string path)

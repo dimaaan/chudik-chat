@@ -133,8 +133,8 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
     }
 
     /// <summary>
-    /// Куда складывать принятое. Внутри создаётся отдельная папка на каждую передачу.
-    /// Android-голова подменяет это значение своим.
+    /// Куда складывать принятое. Внутри — по папке на собеседника, подробности
+    /// в <see cref="ReceivedLayout"/>. Android-голова подменяет это значение своим.
     /// </summary>
     public string DownloadRoot { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
@@ -452,7 +452,7 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
         tracker.Cancellation = cts;
 
-        string? destination = null;
+        string? staging = null;
         try
         {
             PublishProgress(tracker, TransferState.Offered, force: true);
@@ -472,8 +472,8 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
                 return;
             }
 
-            destination = CreateTransferFolder(decision.DestinationRoot ?? DownloadRoot, displayName);
-            tracker.DestinationPath = destination;
+            var peerFolder = ReceivedLayout.PeerFolder(decision.DestinationRoot ?? DownloadRoot, displayName);
+            staging = ReceivedLayout.CreateStaging(peerFolder, tracker.RootName);
 
             await FrameCodec.WriteAsync(stream, new TransferDecisionFrame
             {
@@ -488,7 +488,7 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
             await TransferReceiver.RunAsync(
                 stream,
                 offer,
-                destination,
+                staging,
                 bytes =>
                 {
                     tracker.AddBytes(bytes);
@@ -501,6 +501,9 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
                 },
                 cts.Token).ConfigureAwait(false);
 
+            // До подтверждения, а не после: подтверждение значит «лежит на месте».
+            tracker.DestinationPath = ReceivedLayout.Settle(staging, peerFolder);
+
             await FrameCodec.WriteAsync(stream, new AckFrame { MessageId = offer.TransferId }, cts.Token)
                 .ConfigureAwait(false);
 
@@ -508,9 +511,9 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
         }
         catch (Exception e)
         {
-            // Папка этой передачи создана пустой и принадлежит только ей,
+            // Промежуточная папка создана пустой и принадлежит только этой передаче,
             // поэтому её можно снести целиком, не разбирая, что успело записаться.
-            TryDeleteFolder(destination);
+            TryDeleteFolder(staging);
 
             var state = tracker.CancelRequested || cts.IsCancellationRequested
                 ? TransferState.Cancelled
@@ -565,17 +568,6 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
 
         var shortage = CheckFreeSpace(decision.DestinationRoot ?? DownloadRoot, offer.TotalBytes);
         return shortage is null ? decision : TransferDecision.Decline(shortage);
-    }
-
-    private static string CreateTransferFolder(string root, string peerName)
-    {
-        var safeName = PathSanitizer.ToSafeFolderName(peerName);
-        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-        var unique = Guid.NewGuid().ToString("N")[..6];
-
-        var path = Path.Combine(root, $"{safeName}-{stamp}-{unique}");
-        Directory.CreateDirectory(PathSanitizer.ForFileSystem(path));
-        return path;
     }
 
     private static string? CheckFreeSpace(string root, long needed)

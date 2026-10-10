@@ -18,6 +18,8 @@ public sealed class TransferTests : IDisposable
 
     public TransferTests() => Directory.CreateDirectory(_sandbox);
 
+    private string Downloads => Path.Combine(_sandbox, "принято");
+
     public void Dispose()
     {
         try
@@ -38,13 +40,63 @@ public sealed class TransferTests : IDisposable
         var content = RandomNumberGenerator.GetBytes(3 * 1024 * 1024);
         await File.WriteAllBytesAsync(source, content, TestToken);
 
-        var (progress, destination) = await SendAsync(source, engine => engine.SendFileAsync);
+        var (progress, received) = await SendAsync(source, engine => engine.SendFileAsync);
 
         Assert.Equal(TransferState.Completed, progress.State);
-
-        var received = Path.Combine(destination, "исходный.bin");
-        Assert.True(File.Exists(received), $"не найдено: {received}");
+        Assert.Equal(Path.Combine(Downloads, "Алиса", "исходный.bin"), received);
         Assert.Equal(content, await File.ReadAllBytesAsync(received, TestToken));
+
+        // Ни промежуточной папки, ни папки на передачу — только сам файл.
+        Assert.Equal([received], Directory.GetFileSystemEntries(Path.Combine(Downloads, "Алиса")));
+    }
+
+    [Fact]
+    public async Task Files_from_one_peer_share_one_folder_and_never_overwrite()
+    {
+        var first = Path.Combine(_sandbox, "первый", "фото.jpg");
+        var second = Path.Combine(_sandbox, "второй", "фото.jpg");
+        var other = Path.Combine(_sandbox, "второй", "видео.mp4");
+
+        var contents = new Dictionary<string, byte[]>();
+        foreach (var path in new[] { first, second, other })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            contents[path] = RandomNumberGenerator.GetBytes(64 * 1024);
+            await File.WriteAllBytesAsync(path, contents[path], TestToken);
+        }
+
+        Directory.CreateDirectory(Downloads);
+
+        await using var alice = new ChatEngine { LocalDisplayName = "Алиса" };
+        await using var bob = new ChatEngine { LocalDisplayName = "Боб" };
+
+        bob.TransferDecider = (_, _) => Task.FromResult(TransferDecision.Accept(Downloads));
+
+        await StartAndIntroduceAsync(alice, bob);
+
+        // Как с телефона: каждый файл — отдельная передача, и все разом.
+        var sent = await Task.WhenAll(
+            alice.SendFileAsync(bob.LocalId, first, TestToken),
+            alice.SendFileAsync(bob.LocalId, second, TestToken),
+            alice.SendFileAsync(bob.LocalId, other, TestToken));
+
+        Assert.All(sent, p => Assert.Equal(TransferState.Completed, p.State));
+
+        var folder = Path.Combine(Downloads, "Алиса");
+        Assert.Equal([folder], Directory.GetDirectories(Downloads));
+        Assert.Empty(Directory.GetDirectories(folder));
+
+        var names = Directory.GetFiles(folder).Select(path => Path.GetFileName(path)).Order().ToArray();
+        Assert.Equal(["видео.mp4", "фото (1).jpg", "фото.jpg"], names);
+
+        // Какое из двух «фото» пришло первым, решает гонка, но оба целы и не перемешаны.
+        var photos = new[] { "фото.jpg", "фото (1).jpg" }
+            .Select(name => File.ReadAllBytes(Path.Combine(folder, name)))
+            .ToArray();
+
+        Assert.Contains(photos, bytes => bytes.SequenceEqual(contents[first]));
+        Assert.Contains(photos, bytes => bytes.SequenceEqual(contents[second]));
+        Assert.Equal(contents[other], await File.ReadAllBytesAsync(Path.Combine(folder, "видео.mp4"), TestToken));
     }
 
     [Fact]
@@ -53,11 +105,10 @@ public sealed class TransferTests : IDisposable
         var root = Path.Combine(_sandbox, "дерево");
         var expected = BuildAwkwardTree(root);
 
-        var (progress, destination) = await SendAsync(root, engine => engine.SendFolderAsync);
+        var (progress, received) = await SendAsync(root, engine => engine.SendFolderAsync);
 
         Assert.Equal(TransferState.Completed, progress.State);
-
-        var received = Path.Combine(destination, "дерево");
+        Assert.Equal(Path.Combine(Downloads, "Алиса", "дерево"), received);
         Assert.True(Directory.Exists(received));
 
         foreach (var (relative, bytes) in expected)
@@ -84,8 +135,7 @@ public sealed class TransferTests : IDisposable
         var source = Path.Combine(_sandbox, "ненужный.bin");
         await File.WriteAllBytesAsync(source, RandomNumberGenerator.GetBytes(1024), TestToken);
 
-        var downloads = Path.Combine(_sandbox, "принято");
-        Directory.CreateDirectory(downloads);
+        Directory.CreateDirectory(Downloads);
 
         await using var alice = new ChatEngine { LocalDisplayName = "Алиса" };
         await using var bob = new ChatEngine { LocalDisplayName = "Боб" };
@@ -98,19 +148,18 @@ public sealed class TransferTests : IDisposable
 
         Assert.Equal(TransferState.Declined, progress.State);
         Assert.Contains("не сегодня", progress.Error);
-        Assert.Empty(Directory.GetDirectories(downloads));
+        Assert.Empty(Directory.GetDirectories(Downloads));
     }
 
     [Fact]
     public async Task Cancelled_transfer_leaves_no_partial_files()
     {
-        var downloads = Path.Combine(_sandbox, "принято");
-        Directory.CreateDirectory(downloads);
+        Directory.CreateDirectory(Downloads);
 
         await using var alice = new ChatEngine { LocalDisplayName = "Алиса" };
         await using var bob = new ChatEngine { LocalDisplayName = "Боб" };
 
-        bob.TransferDecider = (_, _) => Task.FromResult(TransferDecision.Accept(downloads));
+        bob.TransferDecider = (_, _) => Task.FromResult(TransferDecision.Accept(Downloads));
 
         var running = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
         alice.TransferChanged += p =>
@@ -131,42 +180,41 @@ public sealed class TransferTests : IDisposable
         var progress = await send.WaitAsync(Patience);
         Assert.Equal(TransferState.Cancelled, progress.State);
 
-        // Получателю нужен миг, чтобы заметить обрыв и снести свою папку.
+        // Получателю нужен миг, чтобы заметить обрыв и снести промежуточную папку.
+        // Папка собеседника остаётся — пустой.
         await WaitUntilAsync(
-            () => Directory.GetDirectories(downloads).Length == 0,
-            "папка назначения должна быть удалена целиком");
+            () => Directory.GetFileSystemEntries(Path.Combine(Downloads, "Алиса")).Length == 0,
+            "промежуточная папка должна быть удалена целиком");
     }
 
     [Fact]
     public async Task Sender_that_escapes_the_destination_is_refused()
     {
-        var downloads = Path.Combine(_sandbox, "принято");
-        Directory.CreateDirectory(downloads);
+        Directory.CreateDirectory(Downloads);
 
         await using var alice = new ChatEngine { LocalDisplayName = "Злоумышленник" };
         await using var bob = new ChatEngine { LocalDisplayName = "Боб" };
 
-        bob.TransferDecider = (_, _) => Task.FromResult(TransferDecision.Accept(downloads));
+        bob.TransferDecider = (_, _) => Task.FromResult(TransferDecision.Accept(Downloads));
 
         await StartAndIntroduceAsync(alice, bob);
 
         var progress = await alice.SendAsync(bob.LocalId, new HostileSource(), TestToken);
 
         Assert.Equal(TransferState.Failed, progress.State);
-        Assert.Empty(Directory.GetDirectories(downloads));
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(Downloads, "Злоумышленник")));
         Assert.False(File.Exists(Path.Combine(_sandbox, "побег.txt")), "запись ушла за пределы папки назначения");
     }
 
     [Fact]
     public async Task Transfer_does_not_block_the_chat()
     {
-        var downloads = Path.Combine(_sandbox, "принято");
-        Directory.CreateDirectory(downloads);
+        Directory.CreateDirectory(Downloads);
 
         await using var alice = new ChatEngine { LocalDisplayName = "Алиса" };
         await using var bob = new ChatEngine { LocalDisplayName = "Боб" };
 
-        bob.TransferDecider = (_, _) => Task.FromResult(TransferDecision.Accept(downloads));
+        bob.TransferDecider = (_, _) => Task.FromResult(TransferDecision.Accept(Downloads));
 
         await StartAndIntroduceAsync(alice, bob);
 
@@ -217,12 +265,12 @@ public sealed class TransferTests : IDisposable
         }
     }
 
-    private async Task<(TransferProgress Progress, string Destination)> SendAsync(
+    /// <summary>Отправляет от Алисы Бобу. Возвращает итог у Алисы и то, куда принятое легло у Боба.</summary>
+    private async Task<(TransferProgress Progress, string Received)> SendAsync(
         string what,
         Func<ChatEngine, Func<PeerId, string, CancellationToken, Task<TransferProgress>>> pick)
     {
-        var downloads = Path.Combine(_sandbox, "принято");
-        Directory.CreateDirectory(downloads);
+        Directory.CreateDirectory(Downloads);
 
         await using var alice = new ChatEngine { LocalDisplayName = "Алиса" };
         await using var bob = new ChatEngine { LocalDisplayName = "Боб" };
@@ -230,7 +278,7 @@ public sealed class TransferTests : IDisposable
         string? destination = null;
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        bob.TransferDecider = (_, _) => Task.FromResult(TransferDecision.Accept(downloads));
+        bob.TransferDecider = (_, _) => Task.FromResult(TransferDecision.Accept(Downloads));
         bob.TransferChanged += p =>
         {
             if (p.State != TransferState.Completed)
