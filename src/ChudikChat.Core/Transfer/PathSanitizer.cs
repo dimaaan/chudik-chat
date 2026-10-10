@@ -128,13 +128,7 @@ public static class PathSanitizer
             if (builder.Length == 48)
                 break;
 
-            var forbidden = ch < 0x20
-                || ch == 0x7F
-                || ch is '/' or '\\'
-                || ForbiddenInSegment.Contains(ch)
-                || (ch is (>= '‪' and <= '‮') or (>= '⁦' and <= '⁩'));
-
-            builder.Append(forbidden ? '_' : ch);
+            builder.Append(IsForbiddenInName(ch) ? '_' : ch);
         }
 
         var name = builder.ToString().Trim().TrimEnd('.');
@@ -144,6 +138,61 @@ public static class PathSanitizer
 
         return name;
     }
+
+    /// <summary>
+    /// Делает безопасное имя файла из имени, которое выбирали не мы, — например,
+    /// из того, что назвало приложение, поделившееся файлом.
+    /// </summary>
+    /// <remarks>
+    /// Заменяет, а не отказывает, как и <see cref="ToSafeFolderName"/>. «Встреча 10:30.pdf» —
+    /// законное имя на Android, а получатель на Windows отверг бы за двоеточие всю передачу.
+    ///
+    /// От имени папки отличается бережностью к расширению: по нему получатель узнаёт,
+    /// чем файл открыть. Поэтому длина режется по пределу сегмента, а не до 48 символов,
+    /// и режется основа, а не хвост; а зарезервированное имя получает подчёркивание
+    /// спереди, а не заменяется целиком.
+    /// </remarks>
+    public static string ToSafeFileName(string? raw, string fallback = "файл")
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return fallback;
+
+        var builder = new StringBuilder(raw.Length);
+
+        foreach (var ch in raw.Normalize(NormalizationForm.FormC))
+            builder.Append(IsForbiddenInName(ch) ? '_' : ch);
+
+        var name = builder.ToString().Trim().TrimEnd('.', ' ');
+
+        var dot = name.IndexOf('.');
+        if (ReservedNames.Contains(dot < 0 ? name : name[..dot]))
+            name = "_" + name;
+
+        if (name.Length > MaxSegmentLength)
+        {
+            // Расширение длиннее шестнадцати символов — это уже не расширение, а точка в имени.
+            var extension = Path.GetExtension(name);
+            if (extension.Length > 16)
+                extension = string.Empty;
+
+            var stem = name[..(MaxSegmentLength - extension.Length)];
+
+            // Не разрезать пару суррогатов: половинка эмодзи в UTF-8 не кодируется.
+            if (char.IsHighSurrogate(stem[^1]))
+                stem = stem[..^1];
+
+            name = stem.TrimEnd('.', ' ') + extension;
+        }
+
+        return name.Length == 0 ? fallback : name;
+    }
+
+    private static bool IsForbiddenInName(char ch) =>
+        ch < 0x20
+        || ch == 0x7F
+        || ch is '/' or '\\'
+        || ForbiddenInSegment.Contains(ch)
+        || ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
 
     /// <summary>
     /// Проверяет манифест целиком, включая совпадения. Две записи, сводящиеся к одному

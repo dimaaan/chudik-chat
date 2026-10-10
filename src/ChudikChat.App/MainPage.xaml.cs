@@ -66,6 +66,32 @@ public partial class MainPage : ContentPage
             _model.CopyTextCommand.Execute(message);
     }
 
+    /// <summary>
+    /// Аппаратная «Назад» на главной странице уводит Чудика в фон, а не закрывает его.
+    /// </summary>
+    /// <remarks>
+    /// Так поступает и сам Android 12+, но только с задачей, начатой с домашнего экрана.
+    /// Чудика, которого запустило «Поделиться», задача начинается с чужого интента, и такую
+    /// система закрывает. Уничтожение окна гасит движок, и передача, ждущая «Принять»
+    /// на той стороне, умирала бы ровно тогда, когда человек возвращается туда, откуда
+    /// поделился. На Android 8–11 так закрывался любой Чудик.
+    ///
+    /// Сюда «Назад» доходит, только когда поверх главной ничего нет: Shell сначала спрашивает
+    /// видимую страницу и лишь потом снимает её со стека, так что «О программе» закрывается
+    /// по-прежнему. Завершить Чудика на Android — смахнуть его из «Недавних».
+    /// </remarks>
+    protected override bool OnBackButtonPressed()
+    {
+#if ANDROID
+        if (Microsoft.Maui.ApplicationModel.Platform.CurrentActivity is { } activity)
+        {
+            activity.MoveTaskToBack(true);
+            return true;
+        }
+#endif
+        return base.OnBackButtonPressed();
+    }
+
     protected override async void OnAppearing()
     {
         base.OnAppearing();

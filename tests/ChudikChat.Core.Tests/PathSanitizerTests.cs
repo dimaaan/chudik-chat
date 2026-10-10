@@ -1,3 +1,4 @@
+using System.Text;
 using ChudikChat.Core;
 using ChudikChat.Core.Transfer;
 
@@ -140,6 +141,80 @@ public class PathSanitizerTests
         string[] manifest = ["хороший.txt", "../../.ssh/authorized_keys"];
 
         Assert.Throws<ProtocolException>(() => PathSanitizer.ValidateManifest(manifest));
+    }
+
+    [Theory]
+    [InlineData("Встреча 10:30.pdf", "Встреча 10_30.pdf")]
+    [InlineData("отчёт/итоги.docx", "отчёт_итоги.docx")]
+    [InlineData(@"C:\temp\a.txt", "C__temp_a.txt")]
+    [InlineData("что это?.txt", "что это_.txt")]
+    [InlineData("файл.", "файл")]
+    [InlineData("  пробелы вокруг  ", "пробелы вокруг")]
+    [InlineData("con.txt", "_con.txt")]
+    [InlineData("NUL", "_NUL")]
+    [InlineData("\u202Egnp.exe", "_gnp.exe")]
+    [InlineData("строка\nдругая.txt", "строка_другая.txt")]
+    [InlineData("IMG_20261010_123000.jpg", "IMG_20261010_123000.jpg")]
+    [InlineData("console.log", "console.log")]
+    public void Foreign_file_names_are_repaired(string raw, string expected)
+    {
+        Assert.Equal(expected, PathSanitizer.ToSafeFileName(raw));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("..")]
+    [InlineData("...")]
+    public void Empty_file_names_fall_back(string? raw)
+    {
+        Assert.Equal("файл", PathSanitizer.ToSafeFileName(raw));
+    }
+
+    [Fact]
+    public void Long_file_name_keeps_its_extension()
+    {
+        var name = PathSanitizer.ToSafeFileName(new string('я', 300) + ".jpg");
+
+        Assert.Equal(PathSanitizer.MaxSegmentLength, name.Length);
+        Assert.EndsWith(".jpg", name);
+    }
+
+    [Fact]
+    public void Long_file_name_is_not_cut_inside_an_emoji()
+    {
+        var name = PathSanitizer.ToSafeFileName(string.Concat(Enumerable.Repeat("👋", 200)) + ".png");
+
+        Assert.True(name.Length <= PathSanitizer.MaxSegmentLength);
+        Assert.EndsWith(".png", name);
+        Assert.Equal(name, Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(name)));
+    }
+
+    /// <summary>
+    /// Главное свойство: что бы ни назвало чужое приложение, получатель имя примет.
+    /// Иначе починка была бы бесполезна — передачу всё равно отвергли бы целиком.
+    /// </summary>
+    [Theory]
+    [InlineData("..")]
+    [InlineData("../secret")]
+    [InlineData(@"\\server\share\file")]
+    [InlineData("C:relative")]
+    [InlineData("a//b")]
+    [InlineData("файл ")]
+    [InlineData("COM1")]
+    [InlineData("lpt9.dat")]
+    [InlineData("COM\u00B9")]
+    [InlineData("файл:поток")]
+    [InlineData("файл<имя>|*?\"")]
+    [InlineData("файл\u0000\u007F")]
+    [InlineData("папка/\u2066обман\u2069")]
+    [InlineData(" . . ")]
+    public void Repaired_file_name_is_always_accepted(string raw)
+    {
+        var name = PathSanitizer.ToSafeFileName(raw);
+
+        Assert.Single(PathSanitizer.Validate(name));
     }
 
     [Fact]

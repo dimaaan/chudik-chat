@@ -24,7 +24,7 @@
         Работает в паре с WindowSoftInputModeAdjust.Resize в App.
     -->
     <Grid
-        RowDefinitions="Auto,*"
+        RowDefinitions="Auto,Auto,*"
         SafeAreaEdges="Default, Default, Default, All"
         BackgroundColor="{AppThemeBinding Light=#FFFFFF, Dark=#1B1D21}">
 
@@ -227,7 +227,43 @@
                 Command="{Binding ShowAboutCommand}" />
         </Grid>
 
-        <Grid Grid.Row="1">
+        <!--
+            Плашка «Поделиться»: из другого приложения прислали файлы, и Чудик ждёт,
+            кому их отправить. Отправка — нажатием на собеседника в списке: нажатие
+            открывает переписку с ним, и передачи видно уже там.
+
+            Под шапкой во всю ширину, а не над списком. Выбери человек ушедшего
+            собеседника — отправки не будет, а в узкой раскладке откроется переписка
+            и список уйдёт за кадр. Плашка над списком ушла бы вместе с ним, и стало бы
+            непонятно, куда делось то, чем поделились.
+
+            Усечение посередине: в вопросе имя файла, и хвост с расширением и знаком
+            вопроса важнее середины имени.
+        -->
+        <Grid
+            Grid.Row="1"
+            Padding="12,4,6,4"
+            ColumnDefinitions="*,Auto"
+            ColumnSpacing="6"
+            IsVisible="{Binding HasPendingShare}"
+            BackgroundColor="{AppThemeBinding Light=#E8F0FE, Dark=#1E2A44}">
+
+            <Label
+                Grid.Column="0"
+                FontSize="13"
+                VerticalOptions="Center"
+                LineBreakMode="MiddleTruncation"
+                Text="{Binding ShareQuestion}"
+                TextColor="{AppThemeBinding Light=#1B1D21, Dark=#F2F4F7}" />
+
+            <Button
+                Grid.Column="1"
+                Style="{StaticResource ToolButton}"
+                Text="Отмена"
+                Command="{Binding CancelShareCommand}" />
+        </Grid>
+
+        <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="PeersColumn" Width="300" />
                 <ColumnDefinition x:Name="ChatColumn" Width="*" />

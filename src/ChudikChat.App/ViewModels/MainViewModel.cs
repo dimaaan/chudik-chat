@@ -36,6 +36,16 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsBusy { get; set; }
 
+    /// <summary>
+    /// Вопрос на плашке «Поделиться»: кому отправить. null — делиться нечем, плашки нет.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPendingShare))]
+    public partial string? ShareQuestion { get; set; }
+
+    /// <summary>То, чем поделились из другого приложения и что ждёт выбора собеседника.</summary>
+    private IncomingShare? _pendingShare;
+
     public MainViewModel(ChatSession session)
     {
         _session = session;
@@ -59,6 +69,8 @@ public partial class MainViewModel : ObservableObject
     public bool HasMyAvatar => MyAvatar is not null;
 
     public bool CanSendFolders => PlatformEnvironment.CanSendFolders;
+
+    public bool HasPendingShare => ShareQuestion is not null;
 
     public async Task InitializeAsync()
     {
@@ -361,6 +373,89 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Принимает то, чем поделились из другого приложения, и ждёт выбора собеседника.
+    /// </summary>
+    /// <remarks>
+    /// Не отправляет сразу никому, даже единственному собеседнику в сети: кому — решает
+    /// человек, ровно как при запуске Чудика. Выбор собеседника открывает переписку с ним
+    /// и отправляет туда — см. <see cref="DeliverShare"/>.
+    ///
+    /// Выбор снимается, и не только ради узкой раскладки, где иначе за открытой перепиской
+    /// не видно списка. Нажатие на уже выбранного собеседника выбора не меняет, и тому,
+    /// с кем переписка была открыта, отправить было бы нечем.
+    ///
+    /// Новое «Поделиться» вытесняет прежнее, ещё не отправленное: человек передумал.
+    /// Закрывать у вытесненного нечего — файл открывается только при отправке.
+    /// </remarks>
+    public void AcceptShare(IncomingShare share)
+    {
+        _pendingShare = share;
+
+        ShareQuestion = share.Files.Count switch
+        {
+            0 => "Кому отправить текст?",
+            1 => $"Кому отправить «{share.Files[0].RootName}»?",
+            var count => $"Кому отправить {count} {FilesWord(count)}?",
+        };
+
+        SelectedPeer = null;
+    }
+
+    [RelayCommand]
+    private void CancelShare()
+    {
+        _pendingShare = null;
+        ShareQuestion = null;
+    }
+
+    /// <summary>
+    /// Отправляет то, чем поделились, выбранному собеседнику.
+    /// </summary>
+    /// <remarks>
+    /// Переписку с выбранным открывает сам выбор, как и без всякого «Поделиться»:
+    /// страница перекладывает раскладку по смене <see cref="SelectedPeer"/>. Здесь только
+    /// доставка, а строки её передач человек видит уже в открывшейся переписке.
+    ///
+    /// Ушедшему не отправляем, и плашка остаётся: доставить некому. Переписка с ним
+    /// открывается всё равно — по ней и видно, что он не в сети, — а другого собеседника
+    /// можно выбрать, вернувшись к списку. Файлы уходят как выбранные кнопкой «Файл» —
+    /// каждый своей передачей и все разом. Текст — в поле ввода, а не в сеть: поделиться ссылкой
+    /// и отправить её — не одно и то же, и перед отправкой её захочется дописать.
+    /// Набранное раньше не затирается — текст встаёт следующей строкой.
+    /// </remarks>
+    private void DeliverShare(PeerViewModel peer)
+    {
+        if (_pendingShare is not { } share || !peer.IsOnline)
+            return;
+
+        CancelShare();
+
+        foreach (var file in share.Files)
+            _ = SendSharedAsync(peer, file);
+
+        if (share.Text is { } text)
+            Draft = Draft.Length == 0 ? text : $"{Draft}\n{text}";
+    }
+
+    private async Task SendSharedAsync(PeerViewModel peer, ITransferSource source)
+    {
+        try
+        {
+            await Engine.SendAsync(peer.Id, source).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            OnUi(() => Status = $"не удалось отправить {source.RootName}: {e.Message}");
+        }
+        finally
+        {
+            // Файл из «Поделиться» держится открытым от предложения до отправки,
+            // и отказ собеседника его иначе так и не закрыл бы.
+            (source as IDisposable)?.Dispose();
+        }
+    }
+
     [RelayCommand]
     private async Task RefreshAsync()
     {
@@ -505,6 +600,8 @@ public partial class MainViewModel : ObservableObject
 
         foreach (var message in value.Messages)
             message.RefreshTimeText();
+
+        DeliverShare(value);
     }
 
     // ─── Мелочи ──────────────────────────────────────────────────────────────
@@ -527,6 +624,14 @@ public partial class MainViewModel : ObservableObject
     private static Task<string?> PromptAsync(string title, string message, string initial) =>
         MainThread.InvokeOnMainThreadAsync(() =>
             Shell.Current.DisplayPromptAsync(title, message, "Готово", "Отмена", initialValue: initial));
+
+    private static string FilesWord(int count) => (count % 10, count % 100) switch
+    {
+        (_, >= 11 and <= 14) => "файлов",
+        (1, _) => "файл",
+        (>= 2 and <= 4, _) => "файла",
+        _ => "файлов",
+    };
 
     public static string Size(long value) => value switch
     {
