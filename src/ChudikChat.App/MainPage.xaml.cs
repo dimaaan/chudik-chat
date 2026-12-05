@@ -11,6 +11,27 @@ public partial class MainPage : ContentPage
     /// <summary>Ширина, ниже которой список и переписка перестают помещаться рядом.</summary>
     private const double WideThreshold = 700;
 
+    /// <summary>Куда ставить последнее сообщение, прокручивая к нему.</summary>
+    /// <remarks>
+    /// К нижнему краю, то есть End, — везде, кроме Windows. Там MAUI делает End в два
+    /// шага: ScrollIntoView ставит сообщение к верхнему краю, а затем список сдвигается
+    /// вверх на высоту видимой части без высоты сообщения — чтобы оно оказалось внизу.
+    /// Но последнее сообщение к верхнему краю не встаёт: список упирается в конец,
+    /// и оно уже внизу. Второй шаг уводил его за нижний край, и вместо конца переписки
+    /// показывалось то, что на экран выше, — где-то её середина.
+    ///
+    /// MakeVisible — один ScrollIntoView с наименьшей прокруткой: сообщение ниже
+    /// видимой части встаёт к нижнему краю, а уже видимое остаётся на месте.
+    /// Сообщение выше видимой части при этом встаёт к верхнему краю, и его видно
+    /// с начала — так же, как на Android: End там доводит до нижнего края видимую
+    /// часть сообщения, а у сообщения выше экрана она и так у края.
+    /// </remarks>
+#if WINDOWS
+    private const ScrollToPosition LastMessagePosition = ScrollToPosition.MakeVisible;
+#else
+    private const ScrollToPosition LastMessagePosition = ScrollToPosition.End;
+#endif
+
     private readonly MainViewModel _model;
     private INotifyCollectionChanged? _watchedMessages;
     private bool _isWide = true;
@@ -137,7 +158,7 @@ public partial class MainPage : ContentPage
 
         ApplyLayout();
         WatchMessages();
-        ScrollToLastMessage();
+        ScrollToOpenedChat();
     }
 
     private void ApplyLayout()
@@ -202,12 +223,41 @@ public partial class MainPage : ContentPage
             ScrollToLastMessage();
     }
 
+    /// <summary>Прокручивает к концу только что открытую переписку.</summary>
+    /// <remarks>
+    /// На Windows — не сразу и по разложенному списку. Сразу после смены собеседника
+    /// список к прокрутке не готов. Он может быть ещё скрыт: видимым его делает привязка
+    /// к HasSelection, а она срабатывает после этого обработчика. И даже видимый, он ещё
+    /// не разложил новые сообщения: ScrollIntoView, пришедший до раскладки, ставит
+    /// последнее сообщение по ещё не измеренной ячейке, и оно повисает под нижним краем.
+    /// Ячейка MAUI, пока в ней нет пузырька, меряется заглушкой в 32 точки, настоящую
+    /// высоту сообщения на экране получают позже — и конец уезжал вниз, а переписка
+    /// оставалась открытой где-то в середине.
+    ///
+    /// Из очереди диспетчера прокрутка идёт, когда привязки уже отработали, а UpdateLayout
+    /// раскладывает список тут же. По разложенному списку ScrollIntoView ставит последнее
+    /// сообщение по его настоящей высоте, и дальше WinUI держит его у нижнего края, пока
+    /// остальные получают свою.
+    /// </remarks>
+    private void ScrollToOpenedChat()
+    {
+#if WINDOWS
+        Dispatcher.Dispatch(() =>
+        {
+            (MessagesView.Handler?.PlatformView as Microsoft.UI.Xaml.UIElement)?.UpdateLayout();
+            ScrollToLastMessage();
+        });
+#else
+        ScrollToLastMessage();
+#endif
+    }
+
     private void ScrollToLastMessage()
     {
         var messages = _model.SelectedPeer?.Messages;
         if (messages is null || messages.Count == 0)
             return;
 
-        MessagesView.ScrollTo(messages.Count - 1, position: ScrollToPosition.End, animate: false);
+        MessagesView.ScrollTo(messages.Count - 1, position: LastMessagePosition, animate: false);
     }
 }
