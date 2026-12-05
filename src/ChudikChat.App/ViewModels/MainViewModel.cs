@@ -254,6 +254,12 @@ public partial class MainViewModel : ObservableObject
             ? $"папку «{offer.RootName}» ({offer.FileCount} файл(ов), {Size(offer.TotalBytes)})"
             : $"файл «{offer.RootName}» ({Size(offer.TotalBytes)})";
 
+        // Предложение звучит, как входящее сообщение. Без звука оно, пришедшее в окно,
+        // спрятанное в трей или ушедшее в фон, оставалось незамеченным: отправитель
+        // ждал пять минут и получал «не ответил на предложение». Решение движок
+        // спрашивает из своего потока, а звук живёт в потоке UI, как и в ApplyIncoming.
+        OnUi(NotificationSound.Play);
+
         var accepted = await ConfirmAsync(
             "Входящая передача",
             $"{offer.PeerName} предлагает {what}.\n\nСохранить в {Engine.DownloadRoot}?",
