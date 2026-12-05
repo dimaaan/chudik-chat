@@ -41,7 +41,7 @@ if (-not $IsMacOS) {
 }
 
 $repo      = Split-Path -Parent $PSScriptRoot
-$tfm       = 'net10.0-maccatalyst'
+$tfm       = 'net11.0-maccatalyst'
 $rid       = 'maccatalyst-arm64'
 $project   = [IO.Path]::Combine($repo, 'src', 'ChudikChat.App', 'ChudikChat.App.csproj')
 $outputDir = [IO.Path]::Combine($repo, 'src', 'ChudikChat.App', 'bin', 'Release', $tfm)

@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFrameworks>net10.0-android</TargetFrameworks>
-		<TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net10.0-maccatalyst</TargetFrameworks>
-		<TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net10.0-windows10.0.19041.0</TargetFrameworks>
+		<TargetFrameworks>net11.0-android</TargetFrameworks>
+		<TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net11.0-maccatalyst</TargetFrameworks>
+		<TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net11.0-windows10.0.19041.0</TargetFrameworks>
 
 		<OutputType>Exe</OutputType>
 		<RootNamespace>ChudikChat.App</RootNamespace>
@@ -15,11 +15,11 @@
 		<MauiXamlInflator>SourceGen</MauiXamlInflator>
 
 		<!--
-			Воркло́д приносит 10.0.20, а CommunityToolkit.Maui 15 требует не ниже 10.0.90.
+			Воркло́д 11.0.100 приносит 11.0.0, а сервисный выпуск 11.0.10 уже вышел.
 			Версию пакетов MAUI можно поднимать независимо от воркло́да — это штатный
 			способ получать сервисные обновления.
 		-->
-		<MauiVersion>10.0.101</MauiVersion>
+		<MauiVersion>11.0.10</MauiVersion>
 
 		<ApplicationTitle>Чудик</ApplicationTitle>
 		<ApplicationId>com.chudik.chat</ApplicationId>
@@ -35,6 +35,21 @@
 			capability privateNetworkClientServer в Package.appxmanifest.
 		-->
 		<WindowsPackageType>None</WindowsPackageType>
+
+		<!--
+			Списки на Windows остаются на прежнем хендлере, построенном на ListView.
+			С MAUI 11 по умолчанию стоит CollectionView2 на ItemsView из WinUI, и
+			переписка с ним ломается дважды. Каждое сообщение, пришедшее в открытую
+			переписку, отбрасывает её к самому первому, а новое остаётся за кадром.
+			А ScrollTo по списку, который ни разу не раскладывали, бросает
+			COMException 0x800710DD «ItemsRepeater part is not available»: список
+			сообщений скрыт, пока собеседник не выбран, и Чудик падал от первого же
+			щелчка по собеседнику.
+
+			Проверено на MAUI 11.0.10. Убирать свойство — когда в переписку
+			на пару десятков сообщений можно и войти, и дописать, не потеряв конца.
+		-->
+		<UseWindowsCollectionView2Handler Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">false</UseWindowsCollectionView2Handler>
 
 		<!--
 			Mac Catalyst 17.0 — это macOS 14 Sonoma. Ниже не пускает сам воркло́д: с 27.0
@@ -54,7 +69,7 @@
 		Оба свойства стоят здесь, а не флагами -p: в командной строке, и это не
 		стилистика: -p: задаёт ГЛОБАЛЬНОЕ свойство, оно применяется ко всем целевым
 		платформам и ко всем проектам. RuntimeIdentifiers=android-arm64 добрался бы
-		до ChudikChat.Core с целью net10.0 и сломал восстановление — ровно та
+		до ChudikChat.Core с целью net11.0 и сломал сборку — ровно та
 		ловушка, что описана в build/publish-windows.ps1.
 	-->
 	<PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
@@ -79,6 +94,13 @@
 			нужен Google Play, а Чудик ставится файлом: это чистая трата времени сборки.
 		-->
 		<AndroidPackageFormats>apk</AndroidPackageFormats>
+
+		<!--
+			XA1006 и XA4211 говорят одно и то же: targetSdkVersion в манифесте (36)
+			ниже API, против которого идёт сборка (37). Так и задумано — почему,
+			написано в Platforms/Android/AndroidManifest.xml.
+		-->
+		<NoWarn>$(NoWarn);XA1006;XA4211</NoWarn>
 	</PropertyGroup>
 
 	<!--
@@ -134,9 +156,9 @@
 
 	<ItemGroup>
 		<PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
-		<PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
+		<PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="11.0.0" />
 		<PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-		<PackageReference Include="CommunityToolkit.Maui" Version="15.0.1" />
+		<PackageReference Include="CommunityToolkit.Maui" Version="17.0.0" />
 	</ItemGroup>
 
 	<ItemGroup>

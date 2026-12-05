@@ -32,7 +32,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - uses: actions/cache@v6
         with:
@@ -104,7 +104,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - uses: actions/cache@v6
         with:
@@ -150,7 +150,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - uses: actions/cache@v6
         with:
@@ -158,20 +158,20 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
 
-      # На Linux у проекта остаётся единственная цель net10.0-android — так
+      # На Linux у проекта остаётся единственная цель net11.0-android — так
       # устроены условия в ChudikChat.App.csproj. Поэтому здесь ставится только
       # воркло́д android, без maccatalyst, за который платят задания
       # на Windows и macOS.
       #
-      # Android SDK и JDK берутся готовыми из образа runner'а: там есть платформы
-      # до android-36 и build-tools 36.0.0, то есть всё, что просит воркло́д.
+      # Android SDK и JDK берутся готовыми из образа runner'а: там есть платформа
+      # android-37 и build-tools 37.0.0, то есть всё, что просит воркло́д.
       - name: Воркло́д android
         run: dotnet workload restore src/ChudikChat.App/ChudikChat.App.csproj
 
       # JAVA_HOME_21_X64 — переменная окружения самого runner'а, а не контекста
       # env у workflow, поэтому читается через $env: в теле шага, а не ${{ }}.
-      # Явно нужен: по умолчанию на ubuntu стоит JDK 17, а это ровно нижняя
-      # граница поддержки воркло́да.
+      # Явно нужен: по умолчанию на ubuntu стоит JDK 17, а воркло́д .NET 11
+      # требует не ниже 21.
       #
       # versionCode — тот же номер запуска, что и последняя часть версии:
       # так номер в настройках телефона совпадает с именем файла.
@@ -191,10 +191,10 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  # xcode-27, а не macos-latest: воркло́д maccatalyst 27.0 требует Xcode 27.0,
+  # xcode-27, а не macos-latest: воркло́д maccatalyst 27.2 требует Xcode 27.2,
   # а на macos-latest (macOS 26) потолок — 26.6. Xcode 27 есть только в этом
-  # образе на macOS 27, и он пока в статусе preview. Когда macOS 27 выйдет
-  # из preview и станет macos-latest, вернуть сюда macos-latest.
+  # образе, на macOS 27. Когда macOS 27 станет macos-latest, вернуть сюда
+  # macos-latest.
   macos:
     name: Образ macOS
     needs: version
@@ -204,7 +204,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
 
       - uses: actions/cache@v6
         with:
@@ -220,9 +220,9 @@ jobs:
 
       # Версия Xcode — жёсткое требование, а не пожелание: при расхождении
       # major.minor с _RecommendedXcodeVersion воркло́да сборка падает с E0191,
-      # и это именно ошибка. Сейчас воркло́д просит 27.0, и ровно столько стоит
-      # на runner'е по умолчанию — но умолчание образа за год уже менялось
-      # трижды, поэтому закрепляем явно. Обновится воркло́д — поменять и здесь,
+      # и это именно ошибка. Сейчас воркло́д просит 27.2, а по умолчанию
+      # на runner'е стоит 27.1: без закрепления сборка упала бы. Да и умолчание
+      # образа за год уже менялось трижды. Обновится воркло́д — поменять и здесь,
       # а заодно проверить, есть ли такой Xcode в образе из runs-on: в 2.1 воркло́д
       # ушёл на 27.0, а на macos-latest его не оказалось вовсе.
       #
@@ -232,7 +232,7 @@ jobs:
       # либо E0191 назовёт обе версии и чинить будет по чему.
       - name: Сборка образа
         env:
-          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+          DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
         run: |
           if (-not (Test-Path $env:DEVELOPER_DIR)) {
             Write-Host "::warning::нет $env:DEVELOPER_DIR, берём Xcode по умолчанию"

@@ -14,7 +14,7 @@
     что на Android 8–10 после отказа в доступе к файлам легло в папку
     приложения.
 
-    Нужны воркло́д android, JDK от 17 до 21 и Android SDK с платформой android-36.
+    Нужны воркло́д android, JDK от 21 до 25 и Android SDK с платформой android-37.
     Всё это приносит Visual Studio с нагрузкой .NET MAUI.
 
 .EXAMPLE
@@ -34,7 +34,7 @@ $ErrorActionPreference = 'Stop'
 # Windows локально, и на Linux в CI, а Join-Path с тремя сегментами до
 # PowerShell 6 не умеет вовсе.
 $repo      = Split-Path -Parent $PSScriptRoot
-$tfm       = 'net10.0-android'
+$tfm       = 'net11.0-android'
 $project   = [IO.Path]::Combine($repo, 'src', 'ChudikChat.App', 'ChudikChat.App.csproj')
 $outputDir = [IO.Path]::Combine($repo, 'src', 'ChudikChat.App', 'bin', 'Release', $tfm)
 $artifacts = [IO.Path]::Combine($repo, 'artifacts')
@@ -68,8 +68,8 @@ $publishArgs = @(
 )
 
 # JavaSdkDirectory — свойство только для android, в других проектах бездействует.
-# В CI сюда уезжает JAVA_HOME_21_X64: на ubuntu по умолчанию стоит JDK 17, а это
-# нижняя граница поддержки воркло́да.
+# В CI сюда уезжает JAVA_HOME_21_X64: на ubuntu по умолчанию стоит JDK 17,
+# а воркло́д .NET 11 требует не ниже 21.
 if ($JavaHome) { $publishArgs += "-p:JavaSdkDirectory=$JavaHome" }
 
 dotnet @publishArgs

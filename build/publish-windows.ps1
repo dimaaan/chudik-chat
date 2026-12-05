@@ -27,7 +27,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $repo       = Split-Path -Parent $PSScriptRoot
-$tfm        = 'net10.0-windows10.0.19041.0'
+$tfm        = 'net11.0-windows10.0.19041.0'
 $project    = Join-Path $repo 'src\ChudikChat.App\ChudikChat.App.csproj'
 $publishDir = Join-Path $repo 'artifacts\publish\win-x64'
 $artifacts  = Join-Path $repo 'artifacts'
@@ -41,16 +41,18 @@ if (-not $SkipPublish) {
 
     if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
 
-    # Ни -r, ни -p:TargetFrameworks здесь быть не должно, и это не стилистика.
+    # Ни -r, ни -p:TargetFrameworks здесь быть не должно.
     #
-    # -r win-x64 задаёт ГЛОБАЛЬНОЕ свойство: оно применяется ко всем целевым
-    # платформам проекта, включая net10.0-android. Android собирается на Mono,
-    # и восстановление уходит искать несуществующий пакет
-    # Microsoft.NETCore.App.Runtime.Mono.win-x64.
+    # -p:TargetFrameworks=<одна цель> кажется обходом, но это ГЛОБАЛЬНОЕ
+    # свойство: оно протекает и в ChudikChat.Core, у которого цель net11.0,
+    # его assets-файл восстанавливается не под ту платформу, и сборка падает
+    # с NETSDK1005. Это не стилистика.
     #
-    # -p:TargetFrameworks=<одна цель> кажется обходом, но глобальное свойство
-    # протекает и в ChudikChat.Core, у которого цель net10.0: его assets-файл
-    # восстанавливается не под ту платформу, и сборка падает с NETSDK1005.
+    # -r win-x64 тоже глобальный и доходит до всех целей проекта, включая
+    # net11.0-android. Пока Android собирался на Mono, восстановление уходило
+    # искать несуществующий пакет Microsoft.NETCore.App.Runtime.Mono.win-x64.
+    # С .NET 11 Android на CoreCLR, и публикация с -r проходит, но пользы
+    # от флага по-прежнему никакой.
     #
     # Правильного флага здесь не нужно вовсе: MAUI сама ставит win-x64 для
     # Windows-цели, а WindowsAppSDKSelfContained=true — умолчание при
