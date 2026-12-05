@@ -186,6 +186,7 @@ public partial class PeerViewModel : ObservableObject
 
     /// <summary>
     /// Заводит строку передачи или обновляет её и пересчитывает сводку для списка.
+    /// Возвращает строку — ей ещё пересчитывают скорость, пока передача идёт.
     /// </summary>
     /// <remarks>
     /// Доля считается по байтам, а не средним долей. Двадцать снимков рядом с видео
@@ -195,7 +196,7 @@ public partial class PeerViewModel : ObservableObject
     /// в секунду на передачу, а самих передач единицы, так что копить суммы
     /// по приращениям не за что.
     /// </remarks>
-    public void ApplyTransfer(TransferProgress progress)
+    public TransferViewModel ApplyTransfer(TransferProgress progress)
     {
         var transfer = Transfers.FirstOrDefault(t => t.TransferId == progress.TransferId);
 
@@ -232,6 +233,8 @@ public partial class PeerViewModel : ObservableObject
         IsTransferring = _shown.Count > 0;
         TransferFraction = total > 0 ? Math.Clamp((double)transferred / total, 0, 1) : 0;
         HasFinishedTransfers = Transfers.Any(t => t.IsFinished);
+
+        return transfer;
     }
 
     /// <summary>

@@ -46,6 +46,19 @@ public partial class MainViewModel : ObservableObject
     /// <summary>То, чем поделились из другого приложения и что ждёт выбора собеседника.</summary>
     private IncomingShare? _pendingShare;
 
+    /// <summary>
+    /// Идущие передачи со всеми собеседниками: им раз в секунду пересчитывается скорость.
+    /// </summary>
+    /// <remarks>
+    /// Таймер один на всех, а не свой у каждой передачи: двадцать фотографий с телефона —
+    /// это двадцать передач разом, и их строки обновлялись бы вразнобой. Когда не идёт
+    /// ни одна, таймер стоит: на телефоне будить приложение каждую секунду просто так —
+    /// это батарея.
+    /// </remarks>
+    private readonly HashSet<TransferViewModel> _running = [];
+
+    private IDispatcherTimer? _rateTimer;
+
     public MainViewModel(ChatSession session)
     {
         _session = session;
@@ -217,8 +230,41 @@ public partial class MainViewModel : ObservableObject
         NotificationSound.Play();
     }
 
-    private void ApplyTransfer(TransferProgress progress) =>
-        GetOrCreate(progress.Peer).ApplyTransfer(progress);
+    private void ApplyTransfer(TransferProgress progress)
+    {
+        var transfer = GetOrCreate(progress.Peer).ApplyTransfer(progress);
+
+        if (transfer.State == TransferState.Running)
+            WatchRate(transfer);
+        else if (_running.Remove(transfer) && _running.Count == 0)
+            _rateTimer?.Stop();
+    }
+
+    private void WatchRate(TransferViewModel transfer)
+    {
+        if (!_running.Add(transfer))
+            return;
+
+        if (_rateTimer is null)
+        {
+            // Таймер диспетчера: тик приходит в поток UI, где строкам и место.
+            _rateTimer = Application.Current?.Dispatcher.CreateTimer();
+            if (_rateTimer is null)
+                return;
+
+            _rateTimer.Interval = TimeSpan.FromSeconds(1);
+            _rateTimer.Tick += (_, _) => RefreshRates();
+        }
+
+        if (!_rateTimer.IsRunning)
+            _rateTimer.Start();
+    }
+
+    private void RefreshRates()
+    {
+        foreach (var transfer in _running)
+            transfer.RefreshRate();
+    }
 
     private PeerViewModel GetOrCreate(PeerId id)
     {
