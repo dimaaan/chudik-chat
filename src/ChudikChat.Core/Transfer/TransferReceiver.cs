@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Net.Sockets;
 using ChudikChat.Core.Wire;
 
 namespace ChudikChat.Core.Transfer;
@@ -15,6 +16,50 @@ namespace ChudikChat.Core.Transfer;
 public static class TransferReceiver
 {
     public const int BufferBytes = 256 * 1024;
+
+    /// <summary>Сколько после отказа ждём, пока отправитель прочтёт причину и закроет соединение.</summary>
+    public static readonly TimeSpan RefusalGrace = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Сообщает отправителю, почему приём сорвался, — так, чтобы причина до него дошла.
+    /// Не бросает: соединение к этому моменту может быть уже порвано.
+    /// </summary>
+    /// <remarks>
+    /// Записать ErrorFrame и закрыть сокет мало. Отправитель в это время ещё льёт данные,
+    /// и закрытие сокета, в котором остались непрочитанные байты, система превращает в сброс.
+    /// Сброс же выбрасывает всё, что лежало у отправителя непрочитанным, — вместе с причиной.
+    /// Поэтому после кадра закрываем только свою половину и дочитываем входящее, пока
+    /// отправитель не закроет соединение сам. Нынешний закрывает, едва прочтёт причину;
+    /// прежние сборки читают ответ, только дописав всё, — их ждём не дольше
+    /// <see cref="RefusalGrace"/>, и они получают тот же сброс, что и раньше.
+    /// </remarks>
+    public static async Task RefuseAsync(Stream stream, string reason)
+    {
+        using var grace = new CancellationTokenSource(RefusalGrace);
+        var sink = ArrayPool<byte>.Shared.Rent(BufferBytes);
+        try
+        {
+            await FrameCodec.WriteAsync(stream, new ErrorFrame { Reason = reason }, grace.Token)
+                .ConfigureAwait(false);
+
+            if (stream is NetworkStream network)
+                network.Socket.Shutdown(SocketShutdown.Send);
+
+            while (await stream.ReadAsync(sink, grace.Token).ConfigureAwait(false) > 0)
+            {
+                // Содержимое не нужно: читаем только для того, чтобы закрытие не стало сбросом.
+            }
+        }
+        catch
+        {
+            // Отправитель ушёл, соединение порвано или терпение вышло. Сокет закроет
+            // вызывающий, как и раньше; сделать здесь больше нечего.
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(sink);
+        }
+    }
 
     public static async Task RunAsync(
         Stream stream,

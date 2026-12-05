@@ -14,6 +14,14 @@ public sealed class TransferDeclinedException(string? reason)
 /// Отправляющая половина передачи. Работает поверх уже установленного соединения,
 /// на котором обе стороны представились.
 /// </summary>
+/// <remarks>
+/// Согласившись, получатель пишет в соединение ровно один кадр: подтверждение после End
+/// или ErrorFrame — в любой момент, как только приём у него сорвался. Этот кадр слушается
+/// всё время отправки, а не после последнего байта. Иначе причина лежала бы непрочитанной,
+/// пока дописываются гигабайты, и до отправителя так и не доходила: получатель тем временем
+/// закрывал соединение, система отвечала на наши данные сбросом, и от отмены на той стороне,
+/// нехватки места или закрытого там Чудика оставалось одно «удалённый хост разорвал соединение».
+/// </remarks>
 public static class TransferSender
 {
     public const int BufferBytes = 256 * 1024;
@@ -42,6 +50,74 @@ public static class TransferSender
 
         await ReadDecisionAsync(stream, transferId, ct).ConfigureAwait(false);
 
+        // Читать NetworkStream и писать в него можно одновременно, если читатель один
+        // и писатель один. Здесь так и есть: читает только слушатель, пишет только отправка.
+        using var sending = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var listening = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        var reply = ListenAsync(stream, sending, listening.Token);
+
+        try
+        {
+            await SendEntriesAsync(stream, transferId, source, onBytesSent, onEntryCompleted, sending.Token)
+                .ConfigureAwait(false);
+        }
+        catch (Exception) when (sending.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            // Отправку остановил ответ получателя. Объяснение — в нём, а не в нашем
+            // исключении, где в лучшем случае «операция отменена». Разбор ниже.
+        }
+        catch
+        {
+            // Сорвались мы сами: источник не читается, соединение порвалось или нас отменили.
+            // Слушателя гасим и дожидаемся: до тех пор он держит поток и трогает sending.
+            await listening.CancelAsync().ConfigureAwait(false);
+            await ((Task)reply).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            throw;
+        }
+
+        // Подтверждение получатель шлёт, только прочитав End, поэтому оно — успех, даже если
+        // завершение нашей последней записи система сообщила уже после его прихода.
+        var frame = await reply.ConfigureAwait(false);
+        if (frame is AckFrame ack && ack.MessageId == transferId)
+            return;
+
+        throw frame switch
+        {
+            ErrorFrame error => new ProtocolException($"получатель не принял передачу: {error.Reason}"),
+            AckFrame other => new ProtocolException($"подтверждение чужой передачи {other.MessageId:N}"),
+            null => new ProtocolException("получатель закрыл соединение, не подтвердив приём"),
+            _ => new ProtocolException($"вместо подтверждения пришёл {frame.GetType().Name}"),
+        };
+    }
+
+    /// <summary>
+    /// Ждёт единственный кадр получателя. Что бы ни пришло — отказ, обрыв или подтверждение, —
+    /// писать дальше незачем, поэтому отправка останавливается сразу.
+    /// </summary>
+    private static async Task<WireFrame?> ListenAsync(
+        Stream stream,
+        CancellationTokenSource sending,
+        CancellationToken ct)
+    {
+        try
+        {
+            return await FrameCodec.ReadAsync(stream, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            await sending.CancelAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task SendEntriesAsync(
+        Stream stream,
+        Guid transferId,
+        ITransferSource source,
+        Action<long> onBytesSent,
+        Action<int> onEntryCompleted,
+        CancellationToken ct)
+    {
         var buffer = ArrayPool<byte>.Shared.Rent(BufferBytes);
         try
         {
@@ -72,8 +148,6 @@ public static class TransferSender
 
             await FrameCodec.WriteAsync(stream, new TransferEndFrame { TransferId = transferId }, ct)
                 .ConfigureAwait(false);
-
-            await ReadFinalAckAsync(stream, transferId, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -161,26 +235,6 @@ public static class TransferSender
 
             default:
                 throw new ProtocolException($"вместо решения пришёл {frame.GetType().Name}");
-        }
-    }
-
-    private static async Task ReadFinalAckAsync(Stream stream, Guid transferId, CancellationToken ct)
-    {
-        var frame = await FrameCodec.ReadAsync(stream, ct).ConfigureAwait(false);
-
-        switch (frame)
-        {
-            case AckFrame ack when ack.MessageId == transferId:
-                return;
-
-            case ErrorFrame error:
-                throw new ProtocolException($"получатель не принял передачу: {error.Reason}");
-
-            case null:
-                throw new ProtocolException("получатель закрыл соединение, не подтвердив приём");
-
-            default:
-                throw new ProtocolException($"вместо подтверждения пришёл {frame.GetType().Name}");
         }
     }
 }

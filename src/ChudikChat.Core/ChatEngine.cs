@@ -342,58 +342,40 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
 
             string? lastError = null;
 
+            // Следующий адрес пробуем, только если с этим не удалось соединиться: у многодомной
+            // машины часть адресов с нашей стороны недостижима. Начатая передача заканчивается
+            // там же, где началась, своим исходом — см. SendOverAsync. Повтор по другому адресу
+            // начинал её заново: получатель после «Отмены» снова видел «Принять?», а настоящую
+            // причину сбоя подменяла ошибка последнего адреса.
             foreach (var endpoint in endpoints)
             {
+                OutboundConnection connection;
                 try
                 {
-                    await using var connection = await OutboundExchange
+                    connection = await OutboundExchange
                         .ConnectAsync(endpoint, LocalIdentity(), cts.Token)
                         .ConfigureAwait(false);
+                }
+                catch (Exception e)
+                {
+                    if (tracker.CancelRequested || cts.IsCancellationRequested)
+                        return Finish(tracker, TransferState.Cancelled, "отменено");
 
+                    lastError = e.Message;
+                    Publish(new DiagnosticEvent($"{endpoint}: не удалось соединиться для передачи — {e.Message}"));
+                    continue;
+                }
+
+                await using (connection)
+                {
                     if (connection.Remote.PeerId != peer)
                     {
                         lastError = $"по адресу {endpoint} оказался другой пир";
                         continue;
                     }
 
-                    // Отмена = закрытие сокета. Токена в ReadAsync/WriteAsync обычно хватает,
-                    // но закрытие работает одинаково на всех трёх платформах.
-                    using var onCancel = cts.Token.Register(() => SafeDispose(connection.Stream));
-
-                    PublishProgress(tracker, TransferState.Running, force: true);
-
-                    await TransferSender.RunAsync(
-                        connection.Stream,
-                        tracker.Id,
-                        source,
-                        summary,
-                        bytes =>
-                        {
-                            tracker.AddBytes(bytes);
-                            PublishProgress(tracker, TransferState.Running);
-                        },
-                        entries =>
-                        {
-                            tracker.SetCompleted(entries);
-                            PublishProgress(tracker, TransferState.Running);
-                        },
-                        cts.Token).ConfigureAwait(false);
-
-                    return Finish(tracker, TransferState.Completed);
-                }
-                catch (TransferDeclinedException declined)
-                {
-                    return Finish(tracker, TransferState.Declined, declined.Reason);
-                }
-                catch (Exception e)
-                {
-                    // Отмена закрывает сокет, и наружу приходит вовсе не
-                    // OperationCanceledException — решает намерение, а не тип исключения.
-                    if (tracker.CancelRequested || cts.IsCancellationRequested)
-                        return Finish(tracker, TransferState.Cancelled, "отменено");
-
-                    lastError = e.Message;
-                    Publish(new DiagnosticEvent($"{endpoint}: передача не удалась — {e.Message}"));
+                    return await SendOverAsync(tracker, connection, endpoint, source, summary, cts.Token)
+                        .ConfigureAwait(false);
                 }
             }
 
@@ -406,6 +388,58 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
         finally
         {
             _transfers.TryRemove(tracker.Id, out _);
+        }
+    }
+
+    /// <summary>
+    /// Передача по уже установленному соединению. Её исход окончательный, каким бы он ни был:
+    /// по другому адресу начатая передача не повторяется.
+    /// </summary>
+    private async Task<TransferProgress> SendOverAsync(
+        TransferTracker tracker,
+        OutboundConnection connection,
+        IPEndPoint endpoint,
+        ITransferSource source,
+        TransferSummary summary,
+        CancellationToken ct)
+    {
+        try
+        {
+            PublishProgress(tracker, TransferState.Running, force: true);
+
+            await TransferSender.RunAsync(
+                connection.Stream,
+                tracker.Id,
+                source,
+                summary,
+                bytes =>
+                {
+                    tracker.AddBytes(bytes);
+                    PublishProgress(tracker, TransferState.Running);
+                },
+                entries =>
+                {
+                    tracker.SetCompleted(entries);
+                    PublishProgress(tracker, TransferState.Running);
+                },
+                ct).ConfigureAwait(false);
+
+            return Finish(tracker, TransferState.Completed);
+        }
+        catch (TransferDeclinedException declined)
+        {
+            return Finish(tracker, TransferState.Declined, declined.Reason);
+        }
+        catch (Exception e)
+        {
+            // Прерванная токеном операция с сокетом приходит наружу не обязательно
+            // OperationCanceledException, бывает и IOException, — решает намерение,
+            // а не тип исключения.
+            if (tracker.CancelRequested || ct.IsCancellationRequested)
+                return Finish(tracker, TransferState.Cancelled, "отменено");
+
+            Publish(new DiagnosticEvent($"{endpoint}: передача не удалась — {e.Message}"));
+            return Finish(tracker, TransferState.Failed, e.Message);
         }
     }
 
@@ -483,8 +517,8 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
 
             PublishProgress(tracker, TransferState.Running, force: true);
 
-            using var onCancel = cts.Token.Register(() => SafeDispose(stream));
-
+            // Отмена — это токен: ожидающее чтение он прерывает на всех трёх платформах.
+            // Закрывать поток здесь нельзя — по нему ещё уйдёт причина отказа.
             await TransferReceiver.RunAsync(
                 stream,
                 offer,
@@ -515,14 +549,16 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
             // поэтому её можно снести целиком, не разбирая, что успело записаться.
             TryDeleteFolder(staging);
 
-            var state = tracker.CancelRequested || cts.IsCancellationRequested
-                ? TransferState.Cancelled
-                : TransferState.Failed;
+            var cancelled = tracker.CancelRequested || cts.IsCancellationRequested;
+            Finish(tracker, cancelled ? TransferState.Cancelled : TransferState.Failed, e.Message);
 
-            Finish(tracker, state, e.Message);
+            // Отправитель должен узнать, почему передача не дошла, — и при отмене тоже:
+            // иначе у него остаётся только «удалённый хост разорвал соединение».
+            var reason = e.Message;
+            if (cancelled)
+                reason = _lifetime.IsCancellationRequested ? "Чудик закрыт" : "приём отменён";
 
-            if (state == TransferState.Failed)
-                await TryWriteErrorAsync(stream, e.Message, CancellationToken.None).ConfigureAwait(false);
+            await TransferReceiver.RefuseAsync(stream, reason).ConfigureAwait(false);
         }
         finally
         {
@@ -621,18 +657,6 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // Уборка по возможности.
-        }
-    }
-
-    private static void SafeDispose(Stream stream)
-    {
-        try
-        {
-            stream.Dispose();
-        }
-        catch (Exception e) when (e is IOException or ObjectDisposedException or SocketException)
-        {
-            // Закрываем именно для того, чтобы порвать ожидающее чтение.
         }
     }
 

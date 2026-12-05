@@ -188,6 +188,126 @@ public sealed class TransferTests : IDisposable
     }
 
     [Fact]
+    public async Task Receiver_cancel_reaches_the_sender_and_is_not_resent()
+    {
+        Directory.CreateDirectory(Downloads);
+
+        await using var alice = new ChatEngine { LocalDisplayName = "Алиса" };
+        await using var bob = new ChatEngine { LocalDisplayName = "Боб" };
+
+        var asked = 0;
+        bob.TransferDecider = (_, _) =>
+        {
+            Interlocked.Increment(ref asked);
+            return Task.FromResult(TransferDecision.Accept(Downloads));
+        };
+
+        var running = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bob.TransferChanged += p =>
+        {
+            if (p.State == TransferState.Running && p.TransferredBytes > 0)
+                running.TrySetResult(p.TransferId);
+        };
+
+        await StartAndIntroduceAsync(alice, bob);
+
+        // Второй адрес того же Боба. С ним прежний код, получив сброс, начинал передачу
+        // заново, и Боб видел «Принять?» второй раз — сразу после своей же «Отмены».
+        // На macOS 127.0.0.2 не заведён: второго адреса там не будет, и проверится одна причина.
+        await alice.SendTextToAsync(
+            new IPEndPoint(IPAddress.Parse("127.0.0.2"), bob.ListenPort),
+            "второй адрес",
+            TestToken);
+
+        var source = new ThrottledSource("медленный.bin", 16 * 1024 * 1024, TimeSpan.FromMilliseconds(40));
+        var send = alice.SendAsync(bob.LocalId, source, TestToken);
+
+        var transferId = await running.Task.WaitAsync(Patience);
+        Assert.True(bob.CancelTransfer(transferId), "передача должна быть известна получателю");
+
+        var progress = await send.WaitAsync(Patience);
+
+        Assert.Equal(TransferState.Failed, progress.State);
+        Assert.Contains("приём отменён", progress.Error);
+        Assert.Equal(1, Volatile.Read(ref asked));
+    }
+
+    [Fact]
+    public async Task Receiver_failure_reason_reaches_the_sender()
+    {
+        Directory.CreateDirectory(Downloads);
+
+        await using var alice = new ChatEngine { LocalDisplayName = "Алиса" };
+        await using var bob = new ChatEngine { LocalDisplayName = "Боб" };
+
+        bob.TransferDecider = (_, _) => Task.FromResult(TransferDecision.Accept(Downloads));
+
+        var failed = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bob.TransferChanged += p =>
+        {
+            if (p.State == TransferState.Failed)
+                failed.TrySetResult(p);
+        };
+
+        await StartAndIntroduceAsync(alice, bob);
+
+        // Файл подрос между предложением и отправкой: в сводке 8 МБ, а поедет 64. Получатель
+        // отвергает запись, едва прочтя её заголовок, — отправитель в этот момент только
+        // начал лить данные, и прежде причину у него съедал сброс соединения.
+        var source = new GrowingSource("растущий.bin", declared: 8 * 1024 * 1024, actual: 64 * 1024 * 1024);
+        var progress = await alice.SendAsync(bob.LocalId, source, TestToken);
+        var refused = await failed.Task.WaitAsync(Patience);
+
+        Assert.Equal(TransferState.Failed, progress.State);
+        Assert.Contains("байтов больше обещанных", refused.Error);
+        Assert.Contains(refused.Error!, progress.Error);
+    }
+
+    [Fact]
+    public async Task Receiver_closing_the_app_reaches_the_sender()
+    {
+        Directory.CreateDirectory(Downloads);
+
+        await using var alice = new ChatEngine { LocalDisplayName = "Алиса" };
+
+        // Без await using: Боба закрываем посреди передачи сами, а второго закрытия
+        // движок не переносит.
+        var bob = new ChatEngine { LocalDisplayName = "Боб" };
+        var bobClosed = false;
+
+        try
+        {
+            bob.TransferDecider = (_, _) => Task.FromResult(TransferDecision.Accept(Downloads));
+
+            var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            bob.TransferChanged += p =>
+            {
+                if (p.State == TransferState.Running && p.TransferredBytes > 0)
+                    running.TrySetResult();
+            };
+
+            await StartAndIntroduceAsync(alice, bob);
+
+            var source = new ThrottledSource("медленный.bin", 16 * 1024 * 1024, TimeSpan.FromMilliseconds(40));
+            var send = alice.SendAsync(bob.LocalId, source, TestToken);
+
+            await running.Task.WaitAsync(Patience);
+            await bob.DisposeAsync();
+            bobClosed = true;
+
+            var progress = await send.WaitAsync(Patience);
+
+            Assert.Equal(TransferState.Failed, progress.State);
+            Assert.Contains("Чудик закрыт", progress.Error);
+        }
+        finally
+        {
+            if (!bobClosed)
+                await bob.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task Sender_that_escapes_the_destination_is_refused()
     {
         Directory.CreateDirectory(Downloads);
@@ -345,6 +465,32 @@ public sealed class TransferTests : IDisposable
                 IsDirectory = false,
                 Size = size,
                 Open = _ => ValueTask.FromResult<Stream>(new SlowStream(size, delayPerChunk)),
+            };
+
+            await Task.CompletedTask;
+        }
+    }
+
+    /// <summary>
+    /// Файл, подросший между предложением и отправкой: в сводке один размер, у открытого — больше.
+    /// </summary>
+    private sealed class GrowingSource(string name, long declared, long actual) : ITransferSource
+    {
+        public string RootName => name;
+
+        public bool IsDirectory => false;
+
+        public Task<TransferSummary> ScanAsync(CancellationToken ct) =>
+            Task.FromResult(new TransferSummary(1, 1, declared));
+
+        public async IAsyncEnumerable<SourceEntry> EnumerateAsync([EnumeratorCancellation] CancellationToken ct)
+        {
+            yield return new SourceEntry
+            {
+                RelativePath = name,
+                IsDirectory = false,
+                Size = declared,
+                Open = _ => ValueTask.FromResult<Stream>(new SlowStream(actual, TimeSpan.Zero)),
             };
 
             await Task.CompletedTask;
