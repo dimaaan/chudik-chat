@@ -714,59 +714,95 @@
                     </CollectionView.ItemTemplate>
                 </CollectionView>
 
-                <!--  Передачи  -->
-                <CollectionView
+                <!--
+                    Передачи. Законченные остаются здесь и после того, как всё дошло:
+                    «Открыть» у принятого бывает нужно не сразу. Убирает их «Закрыть» —
+                    все законченные разом, а идущие остаются. Почему так — в
+                    PeerViewModel.CloseFinishedTransfers.
+
+                    Кнопка над строками, а не в каждой из них: она про всю панель.
+                    И видна, только пока есть что закрывать, — пока передачи идут,
+                    панель не выше прежнего. Правый отступ равен полю строки, и «Закрыть»
+                    стоит ровно над «Открыть» и «Отменой» в строках.
+
+                    FallbackValue обязателен. Пока никто не выбран, привязка через точку
+                    не разрешается, и IsVisible остался бы в умолчании — истине: в широком
+                    окне под «Выберите собеседника» висела бы «Закрыть» ни от чего.
+                -->
+                <Grid
                     Grid.Row="1"
                     Margin="12,0"
-                    MaximumHeightRequest="180"
-                    ItemsSource="{Binding SelectedPeer.Transfers}">
+                    RowDefinitions="Auto,Auto">
 
-                    <CollectionView.ItemTemplate>
-                        <DataTemplate x:DataType="vm:TransferViewModel">
-                            <Border
-                                Margin="0,3"
-                                Padding="10,8"
-                                StrokeThickness="0"
-                                StrokeShape="RoundRectangle 10"
-                                BackgroundColor="{AppThemeBinding Light=#F1F4F9, Dark=#272B31}">
+                    <Button
+                        Grid.Row="0"
+                        Margin="0,0,10,0"
+                        HorizontalOptions="End"
+                        Style="{StaticResource ToolButton}"
+                        Text="Закрыть"
+                        SemanticProperties.Description="Закрыть законченные передачи"
+                        IsVisible="{Binding SelectedPeer.HasFinishedTransfers, FallbackValue=False}"
+                        Command="{Binding CloseTransfersCommand}" />
 
-                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                                    <VerticalStackLayout Grid.Column="0" Spacing="3">
-                                        <Label
-                                            FontSize="13"
-                                            LineBreakMode="MiddleTruncation"
-                                            Text="{Binding Title}"
-                                            TextColor="{AppThemeBinding Light=#1B1D21, Dark=#F2F4F7}" />
-                                        <ProgressBar
-                                            Progress="{Binding Fraction}"
-                                            ProgressColor="{StaticResource Accent}"
-                                            IsVisible="{Binding IsFinished, Converter={StaticResource Not}}" />
-                                        <Label
-                                            FontSize="11"
-                                            Text="{Binding StateText}"
-                                            TextColor="{AppThemeBinding Light=#6B7280, Dark=#9AA1AC}" />
-                                    </VerticalStackLayout>
+                    <CollectionView
+                        Grid.Row="1"
+                        MaximumHeightRequest="180"
+                        ItemsSource="{Binding SelectedPeer.Transfers}">
 
-                                    <Button
-                                        Grid.Column="1"
-                                        Style="{StaticResource ToolButton}"
-                                        Text="Открыть"
-                                        IsVisible="{Binding CanOpenFolder}"
-                                        Command="{Binding Source={RelativeSource AncestorType={x:Type vm:MainViewModel}}, Path=OpenFolderCommand}"
-                                        CommandParameter="{Binding .}" />
+                        <CollectionView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TransferViewModel">
+                                <Border
+                                    Margin="0,3"
+                                    Padding="10,8"
+                                    StrokeThickness="0"
+                                    StrokeShape="RoundRectangle 10"
+                                    BackgroundColor="{AppThemeBinding Light=#F1F4F9, Dark=#272B31}">
 
-                                    <Button
-                                        Grid.Column="2"
-                                        Style="{StaticResource ToolButton}"
-                                        Text="Отмена"
-                                        IsVisible="{Binding CanCancel}"
-                                        Command="{Binding Source={RelativeSource AncestorType={x:Type vm:MainViewModel}}, Path=CancelTransferCommand}"
-                                        CommandParameter="{Binding .}" />
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </CollectionView.ItemTemplate>
-                </CollectionView>
+                                    <!--
+                                        «Открыть» и «Отмена» в одной клетке: первая бывает
+                                        только у дошедшей передачи, вторая — только у идущей.
+                                        В своей колонке скрытая «Отмена» сдвигала бы «Открыть»
+                                        влево на промежуток между колонками — MAUI добавляет
+                                        его и к пустой, — и та не стояла бы под «Закрыть».
+                                    -->
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                        <VerticalStackLayout Grid.Column="0" Spacing="3">
+                                            <Label
+                                                FontSize="13"
+                                                LineBreakMode="MiddleTruncation"
+                                                Text="{Binding Title}"
+                                                TextColor="{AppThemeBinding Light=#1B1D21, Dark=#F2F4F7}" />
+                                            <ProgressBar
+                                                Progress="{Binding Fraction}"
+                                                ProgressColor="{StaticResource Accent}"
+                                                IsVisible="{Binding IsFinished, Converter={StaticResource Not}}" />
+                                            <Label
+                                                FontSize="11"
+                                                Text="{Binding StateText}"
+                                                TextColor="{AppThemeBinding Light=#6B7280, Dark=#9AA1AC}" />
+                                        </VerticalStackLayout>
+
+                                        <Button
+                                            Grid.Column="1"
+                                            Style="{StaticResource ToolButton}"
+                                            Text="Открыть"
+                                            IsVisible="{Binding CanOpenFolder}"
+                                            Command="{Binding Source={RelativeSource AncestorType={x:Type vm:MainViewModel}}, Path=OpenFolderCommand}"
+                                            CommandParameter="{Binding .}" />
+
+                                        <Button
+                                            Grid.Column="1"
+                                            Style="{StaticResource ToolButton}"
+                                            Text="Отмена"
+                                            IsVisible="{Binding CanCancel}"
+                                            Command="{Binding Source={RelativeSource AncestorType={x:Type vm:MainViewModel}}, Path=CancelTransferCommand}"
+                                            CommandParameter="{Binding .}" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </CollectionView.ItemTemplate>
+                    </CollectionView>
+                </Grid>
 
                 <!--  Ввод  -->
                 <!--

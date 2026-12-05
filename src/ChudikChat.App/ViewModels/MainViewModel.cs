@@ -517,6 +517,13 @@ public partial class MainViewModel : ObservableObject
             Engine.CancelTransfer(transfer.TransferId);
     }
 
+    /// <summary>«Закрыть» над строками передач: убирает законченные у открытого собеседника.</summary>
+    /// <remarks>
+    /// Принятые файлы остаются где лежали: убирается строка, а не то, что пришло.
+    /// </remarks>
+    [RelayCommand]
+    private void CloseTransfers() => SelectedPeer?.CloseFinishedTransfers();
+
     [RelayCommand]
     private async Task OpenFolderAsync(TransferViewModel? transfer)
     {

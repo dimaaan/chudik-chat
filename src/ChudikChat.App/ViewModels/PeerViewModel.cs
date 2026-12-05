@@ -71,6 +71,13 @@ public partial class PeerViewModel : ObservableObject
     public partial double TransferFraction { get; private set; }
 
     /// <summary>
+    /// Среди строк передач есть законченные: дошедшие, отклонённые, отменённые
+    /// или сорвавшиеся. Тогда над строками стоит «Закрыть».
+    /// </summary>
+    [ObservableProperty]
+    public partial bool HasFinishedTransfers { get; private set; }
+
+    /// <summary>
     /// Кто это в терминах движка.
     /// </summary>
     /// <remarks>
@@ -224,5 +231,31 @@ public partial class PeerViewModel : ObservableObject
 
         IsTransferring = _shown.Count > 0;
         TransferFraction = total > 0 ? Math.Clamp((double)transferred / total, 0, 1) : 0;
+        HasFinishedTransfers = Transfers.Any(t => t.IsFinished);
+    }
+
+    /// <summary>
+    /// Убирает строки законченных передач, а идущие оставляет.
+    /// </summary>
+    /// <remarks>
+    /// Все законченные разом, а не по одной: несколько файлов уходят каждый своей
+    /// передачей, и двадцать фотографий с телефона оставляли бы двадцать строк.
+    ///
+    /// Идущую убрать нельзя: вместе со строкой ушла бы и её «Отмена».
+    ///
+    /// Сводки для заливки в списке закрытие не касается. Дошедшие, пока идёт хоть одна,
+    /// остаются в ней и после закрытия, иначе заливка отступила бы ровно по нажатию.
+    /// Воскреснуть убранная строка не может: после окончательного отчёта о передаче
+    /// движок о ней больше не сообщает.
+    /// </remarks>
+    public void CloseFinishedTransfers()
+    {
+        for (var i = Transfers.Count - 1; i >= 0; i--)
+        {
+            if (Transfers[i].IsFinished)
+                Transfers.RemoveAt(i);
+        }
+
+        HasFinishedTransfers = false;
     }
 }
