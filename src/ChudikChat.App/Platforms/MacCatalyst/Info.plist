@@ -29,6 +29,33 @@
 	<string>Assets.xcassets/appicon.appiconset</string>
 
 	<!--
+		Окно живёт в сцене UIKit, как в шаблоне MAUI 11. Собранное с Mac Catalyst SDK 27
+		и новее без сцен не стартует на macOS 27 — так говорит ошибка MT7199, на которой
+		без этого ключа останавливается сборка. ValidateSceneManifest=false снимает только
+		проверку, а не требование системы.
+
+		Сцена одна. Вторая принесла бы второе окно вокруг той же MainPage, а закрытие
+		любого из окон гасило бы ChatSession для обоих: его гасит Window.Destroying в App.
+	-->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>__MAUI_DEFAULT_SCENE_CONFIGURATION__</string>
+					<key>UISceneDelegateClassName</key>
+					<string>SceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+
+	<!--
 		macOS 15 и новее спрашивает разрешение на доступ к локальной сети.
 		Без этого ключа запрос не показывается вовсе: всё локальное молча не работает,
 		и в «Конфиденциальности» приложение даже не появляется.
