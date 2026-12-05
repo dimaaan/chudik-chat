@@ -217,21 +217,8 @@ public partial class MainViewModel : ObservableObject
         NotificationSound.Play();
     }
 
-    private void ApplyTransfer(TransferProgress progress)
-    {
-        var peer = GetOrCreate(progress.Peer);
-
-        foreach (var existing in peer.Transfers)
-        {
-            if (existing.TransferId != progress.TransferId)
-                continue;
-
-            existing.Apply(progress);
-            return;
-        }
-
-        peer.Transfers.Add(TransferViewModel.From(progress));
-    }
+    private void ApplyTransfer(TransferProgress progress) =>
+        GetOrCreate(progress.Peer).ApplyTransfer(progress);
 
     private PeerViewModel GetOrCreate(PeerId id)
     {

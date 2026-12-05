@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using ChudikChat.Core.Model;
+using ChudikChat.Core.Transfer;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace ChudikChat.App.ViewModels;
@@ -53,6 +54,21 @@ public partial class PeerViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsMacOs))]
     [NotifyPropertyChangedFor(nameof(IsAndroid))]
     public partial PeerPlatform Platform { get; set; } = PeerPlatform.Unknown;
+
+    /// <summary>
+    /// С собеседником идёт передача: предложенная и ещё не решённая или уже начатая.
+    /// Фон его строки в списке тогда заливается на <see cref="TransferFraction"/>.
+    /// </summary>
+    /// <remarks>
+    /// В узкой раскладке переписка и список не видны вместе, и из списка было
+    /// не понять, идёт ли что-нибудь сейчас: строки передач живут только в переписке.
+    /// </remarks>
+    [ObservableProperty]
+    public partial bool IsTransferring { get; private set; }
+
+    /// <summary>Доля пройденного по передачам из сводки, по байтам.</summary>
+    [ObservableProperty]
+    public partial double TransferFraction { get; private set; }
 
     /// <summary>
     /// Кто это в терминах движка.
@@ -146,5 +162,67 @@ public partial class PeerViewModel : ObservableObject
 
         while (Messages.Count > MaxMessages)
             Messages.RemoveAt(0);
+    }
+
+    /// <summary>
+    /// Передачи, которые показывает заливка в списке: идущие и те, что дошли, пока шли они.
+    /// Пустеет, когда не идёт ни одна.
+    /// </summary>
+    /// <remarks>
+    /// Дошедшие остаются в сводке, иначе заливка пятилась бы. Несколько выбранных файлов
+    /// уходят каждый своей передачей, и с одними лишь идущими первый из пяти одинаковых
+    /// доводил бы её до пятой части строки, а закончившись, выпадал бы из суммы — и снова
+    /// пусто. Сорвавшиеся — отклонённые, отменённые, неудавшиеся — выпадают сразу:
+    /// их остаток уже не пройдёт, и заливка, ждущая его, никогда бы не дошла до конца.
+    /// </remarks>
+    private readonly List<TransferViewModel> _shown = [];
+
+    /// <summary>
+    /// Заводит строку передачи или обновляет её и пересчитывает сводку для списка.
+    /// </summary>
+    /// <remarks>
+    /// Доля считается по байтам, а не средним долей. Двадцать снимков рядом с видео
+    /// на пару гигабайт показывали бы полдела, когда почти всё ещё впереди.
+    ///
+    /// Сводка складывается заново на каждый отчёт. Отчёты приходят не чаще десяти раз
+    /// в секунду на передачу, а самих передач единицы, так что копить суммы
+    /// по приращениям не за что.
+    /// </remarks>
+    public void ApplyTransfer(TransferProgress progress)
+    {
+        var transfer = Transfers.FirstOrDefault(t => t.TransferId == progress.TransferId);
+
+        if (transfer is null)
+        {
+            transfer = TransferViewModel.From(progress);
+            Transfers.Add(transfer);
+        }
+        else
+        {
+            transfer.Apply(progress);
+        }
+
+        if (!transfer.IsFinished && !_shown.Contains(transfer))
+            _shown.Add(transfer);
+
+        _shown.RemoveAll(t => t.IsFinished && t.State != TransferState.Completed);
+
+        if (_shown.TrueForAll(t => t.IsFinished))
+            _shown.Clear();
+
+        long total = 0;
+        long transferred = 0;
+
+        foreach (var shown in _shown)
+        {
+            total += shown.TotalBytes;
+
+            // Дошедшая — целиком. Объём в предложении предварительный, и пройденное
+            // может с ним разойтись, а «дошла» значит «вся».
+            transferred += shown.IsFinished ? shown.TotalBytes : shown.TransferredBytes;
+        }
+
+        IsTransferring = _shown.Count > 0;
+        TransferFraction = total > 0 ? Math.Clamp((double)transferred / total, 0, 1) : 0;
     }
 }

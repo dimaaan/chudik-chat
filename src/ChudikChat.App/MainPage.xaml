@@ -300,19 +300,20 @@
                     <CollectionView.ItemTemplate>
                         <DataTemplate x:DataType="vm:PeerViewModel">
                             <!--
-                                Отступы заданы полями содержимого, а не ColumnSpacing:
-                                промежуток между колонками MAUI добавляет независимо от их
-                                ширины, и у собеседника без известной платформы схлопнутая
-                                в ноль колонка всё равно съедала бы лишние десять точек.
-                                Поле принадлежит элементу и исчезает вместе с ним.
+                                Обёртка ради заливки идущей передачи: заливка лежит слоем
+                                под содержимым строки и закрывает её от края до края.
+                                В сетке с содержимым её пришлось бы растягивать на поля
+                                отрицательными отступами.
                             -->
-                            <Grid Padding="12,10" ColumnDefinitions="36,Auto,*,Auto">
+                            <Grid>
 
                                 <!--
                                     Ушедший гаснет целиком, одной прозрачностью на всю
-                                    строку. Красить подписи по отдельности пришлось бы
-                                    в четырёх местах — и мимо аватарки с иконкой системы,
-                                    то есть как раз мимо того, что в строке заметнее всего.
+                                    строку, и заливка вместе с ним — поэтому триггер
+                                    висит на обёртке. Красить подписи по отдельности
+                                    пришлось бы в четырёх местах — и мимо аватарки с иконкой
+                                    системы, то есть как раз мимо того, что в строке
+                                    заметнее всего.
 
                                     Прозрачность строки не трогает подсветку выделения:
                                     её список рисует под ячейкой, а не внутри неё. Выбранный
@@ -338,189 +339,223 @@
                                     </DataTrigger>
                                 </Grid.Triggers>
 
-                                <Grid Grid.Column="0" HeightRequest="36" WidthRequest="36">
+                                <!--
+                                    Заливка: пока с собеседником идёт передача, фон строки
+                                    слева направо заливается на долю пройденного. Адрес
+                                    под именем остаётся на месте.
 
-                                    <!--
-                                        Подложка: она же кружок с буквой, когда картинки нет,
-                                        она же фон под картинкой с прозрачностью, когда есть.
-                                    -->
-                                    <Border
-                                        HeightRequest="36"
-                                        WidthRequest="36"
-                                        StrokeThickness="0"
-                                        BackgroundColor="{StaticResource Accent}"
-                                        StrokeShape="RoundRectangle 18">
-                                        <Label
-                                            FontSize="16"
-                                            FontAttributes="Bold"
-                                            HorizontalOptions="Center"
-                                            VerticalOptions="Center"
-                                            Text="{Binding Initials}"
-                                            TextColor="White"
-                                            IsVisible="{Binding HasAvatar, Converter={StaticResource Not}}" />
-                                    </Border>
+                                    Прямоугольник во всю строку, сжатый к левому краю:
+                                    ScaleX при AnchorX в нуле. Ширины строки привязка
+                                    не знает, а сжатию она и не нужна — хватает доли.
 
-                                    <!--
-                                        Обрезка задана на самой картинке, а не доверена Border:
-                                        содержимое Border обрезают не все обработчики одинаково,
-                                        а VisualElement.Clip применяют все три. Размер
-                                        фиксированный, поэтому геометрия записана числами
-                                        и пересчёта не требует.
-                                    -->
-                                    <Image
-                                        HeightRequest="36"
-                                        WidthRequest="36"
-                                        Aspect="AspectFill"
-                                        Source="{Binding Avatar}"
-                                        IsVisible="{Binding HasAvatar}">
-                                        <Image.Clip>
-                                            <EllipseGeometry
-                                                Center="18,18"
-                                                RadiusX="18"
-                                                RadiusY="18" />
-                                        </Image.Clip>
-                                    </Image>
+                                    Акцент, но бледный, через прозрачность. Текст поверх
+                                    должен читаться, а подсветку выделения список рисует
+                                    под ячейкой, и непрозрачная заливка её бы закрыла.
 
-                                    <!--
-                                        Точка присутствия — третья фигура в той же клетке,
-                                        поверх аватарки. Своей колонки ей не нужно: она
-                                        сидит в углу тех же тридцати шести точек, и строка
-                                        от неё не разъезжается.
-
-                                        Объявлена последней, и переставить её нельзя:
-                                        в клетке порядок объявления — он же порядок
-                                        рисования, и стой она до картинки, картинка
-                                        накрыла бы её собой.
-
-                                        Прижата к правому нижнему углу без полей. Кружок
-                                        аватарки вписан в квадрат, поэтому угол квадрата
-                                        свободен, а центр точки при таком выравнивании
-                                        приходится чуть внутри окружности — точка садится
-                                        на ободок, а не висит рядом.
-
-                                        Обводка цветом панели обязательна. Без неё зелёное
-                                        теряется на тёмной фотографии — а картинка учётной
-                                        записи как раз чаще всего тёмная по краям.
-
-                                        Зелёный не тот, которым нарисован Android, и не
-                                        только из-за смысла. Фирменный мятный даёт на
-                                        светлой панели 1,7:1 — самый важный признак
-                                        в списке оказался бы самым бледным пятном в нём.
-                                        Здесь глубокий сигнальный: 3,3:1 на светлой теме
-                                        и 8:1 на тёмной.
-                                    -->
-                                    <Ellipse
-                                        HeightRequest="14"
-                                        WidthRequest="14"
-                                        HorizontalOptions="End"
-                                        VerticalOptions="End"
-                                        StrokeThickness="2"
-                                        IsVisible="{Binding IsOnline}"
-                                        Fill="{AppThemeBinding Light=#12A150, Dark=#2FD06F}"
-                                        Stroke="{AppThemeBinding Light=#FAFBFD, Dark=#1F2126}" />
-                                </Grid>
+                                    Пока передача ждёт решения на той стороне, доля
+                                    нулевая и заливки не видно. Подписи с процентом нет:
+                                    строка остаётся такой же, как без передачи.
+                                -->
+                                <BoxView
+                                    AnchorX="0"
+                                    ScaleX="{Binding TransferFraction}"
+                                    Opacity="{AppThemeBinding Light=0.16, Dark=0.32}"
+                                    IsVisible="{Binding IsTransferring}"
+                                    Color="{StaticResource Accent}" />
 
                                 <!--
-                                    Операционная система собеседника: три фигуры внахлёст
-                                    в одной клетке, видна ровно одна. Контейнера вокруг них
-                                    нет намеренно — его ширина не дала бы колонке Auto
-                                    схлопнуться там, где платформа неизвестна: у старой
-                                    сборки, у Linux, у всего, чего мы ещё не знаем.
-
-                                    Aspect="None", и координаты записаны сразу в тех
-                                    шестнадцати точках, в которых фигура и рисуется.
-                                    Uniform ужал бы каждую фигуру по её собственной рамке,
-                                    и квадраты Windows, заполняющие рамку целиком, вышли бы
-                                    заметно тяжелее узкого яблока. Здесь же размеры подобраны
-                                    на глаз и одинаковы по весу.
-
-                                    Дырки — правилом ненулевой обмотки (F1): глаза робота
-                                    обходятся в обратную сторону и потому вычитаются.
+                                    Отступы заданы полями содержимого, а не ColumnSpacing:
+                                    промежуток между колонками MAUI добавляет независимо от их
+                                    ширины, и у собеседника без известной платформы схлопнутая
+                                    в ноль колонка всё равно съедала бы лишние десять точек.
+                                    Поле принадлежит элементу и исчезает вместе с ним.
                                 -->
-                                <Path
-                                    Grid.Column="1"
-                                    HeightRequest="16"
-                                    WidthRequest="16"
-                                    Margin="10,0,0,0"
-                                    VerticalOptions="Center"
-                                    Aspect="None"
-                                    IsVisible="{Binding IsWindows}"
-                                    Fill="{AppThemeBinding Light=#0078D4, Dark=#4CC2FF}"
-                                    Data="F1 M1.5,1.5 H7.6 V7.6 H1.5 Z M8.4,1.5 H14.5 V7.6 H8.4 Z M1.5,8.4 H7.6 V14.5 H1.5 Z M8.4,8.4 H14.5 V14.5 H8.4 Z" />
+                                <Grid Padding="12,10" ColumnDefinitions="36,Auto,*,Auto">
 
-                                <Path
-                                    Grid.Column="1"
-                                    HeightRequest="16"
-                                    WidthRequest="16"
-                                    Margin="10,0,0,0"
-                                    VerticalOptions="Center"
-                                    Aspect="None"
-                                    IsVisible="{Binding IsMacOs}"
-                                    Fill="{AppThemeBinding Light=#1B1D21, Dark=#F2F4F7}"
-                                    Data="F1 M8.13,4.8 C7.47,4.13 6.73,3.8 5.8,3.8 C3.6,3.8 1.8,5.67 1.8,8.4 C1.8,11.27 3.8,15 5.8,15 C6.67,15 7.07,14.4 8.07,14.4 C9.07,14.4 9.4,15 10.33,15 C12.33,15 14.2,11.67 14.2,9.6 A1.867,1.867 0 0 1 14.2,6 C14,4.67 12.4,3.8 10.33,3.8 C9.4,3.8 8.73,4.13 8.13,4.8 Z M8.47,4.53 C10.33,4.27 11.47,2.67 11.27,1 C9.67,1.27 8.47,2.8 8.47,4.53 Z" />
+                                    <Grid Grid.Column="0" HeightRequest="36" WidthRequest="36">
 
-                                <Path
-                                    Grid.Column="1"
-                                    HeightRequest="16"
-                                    WidthRequest="16"
-                                    Margin="10,0,0,0"
-                                    VerticalOptions="Center"
-                                    Aspect="None"
-                                    IsVisible="{Binding IsAndroid}"
-                                    Fill="#3DDC84"
-                                    Data="F1 M0.75,13.3 A7.25,7.25 0 0 1 15.25,13.3 Z M2.49,3.35 L3.58,2.7 L6.12,7.05 L5.03,7.7 Z M13.51,3.35 L10.97,7.7 L9.89,7.05 L12.42,2.7 Z M4.01,8.94 A1.09,1.09 0 1 0 6.19,8.94 A1.09,1.09 0 1 0 4.01,8.94 Z M9.81,8.94 A1.09,1.09 0 1 0 11.99,8.94 A1.09,1.09 0 1 0 9.81,8.94 Z" />
+                                        <!--
+                                            Подложка: она же кружок с буквой, когда картинки нет,
+                                            она же фон под картинкой с прозрачностью, когда есть.
+                                        -->
+                                        <Border
+                                            HeightRequest="36"
+                                            WidthRequest="36"
+                                            StrokeThickness="0"
+                                            BackgroundColor="{StaticResource Accent}"
+                                            StrokeShape="RoundRectangle 18">
+                                            <Label
+                                                FontSize="16"
+                                                FontAttributes="Bold"
+                                                HorizontalOptions="Center"
+                                                VerticalOptions="Center"
+                                                Text="{Binding Initials}"
+                                                TextColor="White"
+                                                IsVisible="{Binding HasAvatar, Converter={StaticResource Not}}" />
+                                        </Border>
 
-                                <VerticalStackLayout
-                                    Grid.Column="2"
-                                    Margin="10,0,0,0"
-                                    Spacing="1"
-                                    VerticalOptions="Center">
-                                    <Label
-                                        FontSize="14"
-                                        LineBreakMode="TailTruncation"
-                                        Text="{Binding DisplayName}"
-                                        TextColor="{AppThemeBinding Light=#1B1D21, Dark=#F2F4F7}" />
+                                        <!--
+                                            Обрезка задана на самой картинке, а не доверена Border:
+                                            содержимое Border обрезают не все обработчики одинаково,
+                                            а VisualElement.Clip применяют все три. Размер
+                                            фиксированный, поэтому геометрия записана числами
+                                            и пересчёта не требует.
+                                        -->
+                                        <Image
+                                            HeightRequest="36"
+                                            WidthRequest="36"
+                                            Aspect="AspectFill"
+                                            Source="{Binding Avatar}"
+                                            IsVisible="{Binding HasAvatar}">
+                                            <Image.Clip>
+                                                <EllipseGeometry
+                                                    Center="18,18"
+                                                    RadiusX="18"
+                                                    RadiusY="18" />
+                                            </Image.Clip>
+                                        </Image>
+
+                                        <!--
+                                            Точка присутствия — третья фигура в той же клетке,
+                                            поверх аватарки. Своей колонки ей не нужно: она
+                                            сидит в углу тех же тридцати шести точек, и строка
+                                            от неё не разъезжается.
+
+                                            Объявлена последней, и переставить её нельзя:
+                                            в клетке порядок объявления — он же порядок
+                                            рисования, и стой она до картинки, картинка
+                                            накрыла бы её собой.
+
+                                            Прижата к правому нижнему углу без полей. Кружок
+                                            аватарки вписан в квадрат, поэтому угол квадрата
+                                            свободен, а центр точки при таком выравнивании
+                                            приходится чуть внутри окружности — точка садится
+                                            на ободок, а не висит рядом.
+
+                                            Обводка цветом панели обязательна. Без неё зелёное
+                                            теряется на тёмной фотографии — а картинка учётной
+                                            записи как раз чаще всего тёмная по краям.
+
+                                            Зелёный не тот, которым нарисован Android, и не
+                                            только из-за смысла. Фирменный мятный даёт на
+                                            светлой панели 1,7:1 — самый важный признак
+                                            в списке оказался бы самым бледным пятном в нём.
+                                            Здесь глубокий сигнальный: 3,3:1 на светлой теме
+                                            и 8:1 на тёмной.
+                                        -->
+                                        <Ellipse
+                                            HeightRequest="14"
+                                            WidthRequest="14"
+                                            HorizontalOptions="End"
+                                            VerticalOptions="End"
+                                            StrokeThickness="2"
+                                            IsVisible="{Binding IsOnline}"
+                                            Fill="{AppThemeBinding Light=#12A150, Dark=#2FD06F}"
+                                            Stroke="{AppThemeBinding Light=#FAFBFD, Dark=#1F2126}" />
+                                    </Grid>
+
                                     <!--
-                                        Прозрачность гашёной строки бьёт и по этой подписи,
-                                        а третичный серый под ней опускается до 1,7:1.
-                                        Цифры адреса такое пережили бы — их всё равно
-                                        никто не читает, — но здесь стоят слова, ради
-                                        которых всё и затевалось. Поэтому у ушедшего
-                                        подпись поднимается до основного цвета текста:
-                                        перемноженная с прозрачностью, она приходит
-                                        к весу обычной второстепенной подписи — громче
-                                        соседей не становится, но читается.
-                                    -->
-                                    <Label
-                                        FontSize="11"
-                                        LineBreakMode="TailTruncation"
-                                        Text="{Binding StatusText}"
-                                        TextColor="{AppThemeBinding Light=#9AA1AC, Dark=#6B7280}">
-                                        <Label.Triggers>
-                                            <DataTrigger
-                                                TargetType="Label"
-                                                Binding="{Binding IsOnline}"
-                                                Value="False">
-                                                <Setter Property="TextColor" Value="{AppThemeBinding Light=#1B1D21, Dark=#F2F4F7}" />
-                                            </DataTrigger>
-                                        </Label.Triggers>
-                                    </Label>
-                                </VerticalStackLayout>
+                                        Операционная система собеседника: три фигуры внахлёст
+                                        в одной клетке, видна ровно одна. Контейнера вокруг них
+                                        нет намеренно — его ширина не дала бы колонке Auto
+                                        схлопнуться там, где платформа неизвестна: у старой
+                                        сборки, у Linux, у всего, чего мы ещё не знаем.
 
-                                <Border
-                                    Grid.Column="3"
-                                    Margin="10,0,0,0"
-                                    Padding="7,2"
-                                    StrokeThickness="0"
-                                    VerticalOptions="Center"
-                                    IsVisible="{Binding HasUnread}"
-                                    BackgroundColor="{StaticResource Accent}"
-                                    StrokeShape="RoundRectangle 10">
-                                    <Label
-                                        FontSize="11"
-                                        Text="{Binding UnreadCount}"
-                                        TextColor="White" />
-                                </Border>
+                                        Aspect="None", и координаты записаны сразу в тех
+                                        шестнадцати точках, в которых фигура и рисуется.
+                                        Uniform ужал бы каждую фигуру по её собственной рамке,
+                                        и квадраты Windows, заполняющие рамку целиком, вышли бы
+                                        заметно тяжелее узкого яблока. Здесь же размеры подобраны
+                                        на глаз и одинаковы по весу.
+
+                                        Дырки — правилом ненулевой обмотки (F1): глаза робота
+                                        обходятся в обратную сторону и потому вычитаются.
+                                    -->
+                                    <Path
+                                        Grid.Column="1"
+                                        HeightRequest="16"
+                                        WidthRequest="16"
+                                        Margin="10,0,0,0"
+                                        VerticalOptions="Center"
+                                        Aspect="None"
+                                        IsVisible="{Binding IsWindows}"
+                                        Fill="{AppThemeBinding Light=#0078D4, Dark=#4CC2FF}"
+                                        Data="F1 M1.5,1.5 H7.6 V7.6 H1.5 Z M8.4,1.5 H14.5 V7.6 H8.4 Z M1.5,8.4 H7.6 V14.5 H1.5 Z M8.4,8.4 H14.5 V14.5 H8.4 Z" />
+
+                                    <Path
+                                        Grid.Column="1"
+                                        HeightRequest="16"
+                                        WidthRequest="16"
+                                        Margin="10,0,0,0"
+                                        VerticalOptions="Center"
+                                        Aspect="None"
+                                        IsVisible="{Binding IsMacOs}"
+                                        Fill="{AppThemeBinding Light=#1B1D21, Dark=#F2F4F7}"
+                                        Data="F1 M8.13,4.8 C7.47,4.13 6.73,3.8 5.8,3.8 C3.6,3.8 1.8,5.67 1.8,8.4 C1.8,11.27 3.8,15 5.8,15 C6.67,15 7.07,14.4 8.07,14.4 C9.07,14.4 9.4,15 10.33,15 C12.33,15 14.2,11.67 14.2,9.6 A1.867,1.867 0 0 1 14.2,6 C14,4.67 12.4,3.8 10.33,3.8 C9.4,3.8 8.73,4.13 8.13,4.8 Z M8.47,4.53 C10.33,4.27 11.47,2.67 11.27,1 C9.67,1.27 8.47,2.8 8.47,4.53 Z" />
+
+                                    <Path
+                                        Grid.Column="1"
+                                        HeightRequest="16"
+                                        WidthRequest="16"
+                                        Margin="10,0,0,0"
+                                        VerticalOptions="Center"
+                                        Aspect="None"
+                                        IsVisible="{Binding IsAndroid}"
+                                        Fill="#3DDC84"
+                                        Data="F1 M0.75,13.3 A7.25,7.25 0 0 1 15.25,13.3 Z M2.49,3.35 L3.58,2.7 L6.12,7.05 L5.03,7.7 Z M13.51,3.35 L10.97,7.7 L9.89,7.05 L12.42,2.7 Z M4.01,8.94 A1.09,1.09 0 1 0 6.19,8.94 A1.09,1.09 0 1 0 4.01,8.94 Z M9.81,8.94 A1.09,1.09 0 1 0 11.99,8.94 A1.09,1.09 0 1 0 9.81,8.94 Z" />
+
+                                    <VerticalStackLayout
+                                        Grid.Column="2"
+                                        Margin="10,0,0,0"
+                                        Spacing="1"
+                                        VerticalOptions="Center">
+                                        <Label
+                                            FontSize="14"
+                                            LineBreakMode="TailTruncation"
+                                            Text="{Binding DisplayName}"
+                                            TextColor="{AppThemeBinding Light=#1B1D21, Dark=#F2F4F7}" />
+                                        <!--
+                                            Прозрачность гашёной строки бьёт и по этой подписи,
+                                            а третичный серый под ней опускается до 1,7:1.
+                                            Цифры адреса такое пережили бы — их всё равно
+                                            никто не читает, — но здесь стоят слова, ради
+                                            которых всё и затевалось. Поэтому у ушедшего
+                                            подпись поднимается до основного цвета текста:
+                                            перемноженная с прозрачностью, она приходит
+                                            к весу обычной второстепенной подписи — громче
+                                            соседей не становится, но читается.
+                                        -->
+                                        <Label
+                                            FontSize="11"
+                                            LineBreakMode="TailTruncation"
+                                            Text="{Binding StatusText}"
+                                            TextColor="{AppThemeBinding Light=#9AA1AC, Dark=#6B7280}">
+                                            <Label.Triggers>
+                                                <DataTrigger
+                                                    TargetType="Label"
+                                                    Binding="{Binding IsOnline}"
+                                                    Value="False">
+                                                    <Setter Property="TextColor" Value="{AppThemeBinding Light=#1B1D21, Dark=#F2F4F7}" />
+                                                </DataTrigger>
+                                            </Label.Triggers>
+                                        </Label>
+                                    </VerticalStackLayout>
+
+                                    <Border
+                                        Grid.Column="3"
+                                        Margin="10,0,0,0"
+                                        Padding="7,2"
+                                        StrokeThickness="0"
+                                        VerticalOptions="Center"
+                                        IsVisible="{Binding HasUnread}"
+                                        BackgroundColor="{StaticResource Accent}"
+                                        StrokeShape="RoundRectangle 10">
+                                        <Label
+                                            FontSize="11"
+                                            Text="{Binding UnreadCount}"
+                                            TextColor="White" />
+                                    </Border>
+                                </Grid>
                             </Grid>
                         </DataTemplate>
                     </CollectionView.ItemTemplate>

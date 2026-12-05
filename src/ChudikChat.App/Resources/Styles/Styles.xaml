@@ -18,9 +18,12 @@
         <Setter Property="StrokeThickness" Value="1"/>
     </Style>
 
-    <Style TargetType="BoxView">
-        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource Gray950}, Dark={StaticResource Gray200}}" />
-    </Style>
+    <!--
+        Неявного стиля BoxView из шаблона здесь нет, и возвращать его не надо. Он красил
+        фон в почти чёрный Gray950, а Android рисует этот фон под Color: бледная заливка
+        передачи в списке собеседников выходила тёмной полосой, на которой пропадало имя.
+        Windows такой фон под Color не показывает, поэтому там этого не видно.
+    -->
 
     <Style TargetType="Button">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource PrimaryDarkText}}" />

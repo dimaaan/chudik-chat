@@ -30,6 +30,12 @@ public partial class TransferViewModel : ObservableObject
 
     public required bool IsIncoming { get; init; }
 
+    // Байты не наблюдаемые: на экране их нет. Из них строка собеседника в списке
+    // складывает долю для заливки по всем его передачам — см. PeerViewModel.ApplyTransfer.
+    public long TransferredBytes { get; private set; }
+
+    public long TotalBytes { get; private set; }
+
     public string Title => IsIncoming ? $"⇩ {RootName}" : $"⇧ {RootName}";
 
     public bool CanCancel => State is TransferState.Offered or TransferState.Running;
@@ -52,6 +58,9 @@ public partial class TransferViewModel : ObservableObject
 
     public void Apply(TransferProgress progress)
     {
+        TransferredBytes = progress.TransferredBytes;
+        TotalBytes = progress.TotalBytes;
+
         State = progress.State;
         Fraction = progress.Fraction;
         Error = progress.Error;
