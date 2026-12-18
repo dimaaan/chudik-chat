@@ -43,7 +43,7 @@ public static class PlatformEnvironment
     /// <see cref="EnsureWritableAsync"/>, в момент приёма.
     ///
     /// На Mac Catalyst домашнюю папку приходится добывать отдельно: подробности
-    /// в <see cref="HomeOutsideContainer"/>.
+    /// в <c>HomeOutsideContainer</c>.
     /// </remarks>
     public static string DownloadRoot()
     {
