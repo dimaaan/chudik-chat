@@ -259,7 +259,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Вся история с тегами, а не один последний коммит: список изменений
+      # отсчитывается от тега прошлого релиза.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       # v8, хотя у upload-artifact последний мажор седьмой: это разные действия
       # со своей нумерацией. Общее у них требование к Node 24.
@@ -283,9 +287,26 @@ jobs:
             if (-not (Test-Path $file)) { throw "нет файла $file" }
           }
 
+          # Список изменений — это заголовки коммитов после прошлого релиза,
+          # поэтому писать их стоит для того, кто скачивает Чудика. Папки
+          # отсеивают то, что в пакеты не попадает: README, тесты, этот файл.
+          # Прочее служебное узнаётся по первому слову заголовка: «Версия 2.3»,
+          # «Сборка под Android обходится без CS1574».
+          $previous = @(git tag --list 'v*' --merged HEAD --sort=-v:refname)[0]
+          $range = if ($previous) { "$previous..HEAD" } else { 'HEAD' }
+          $subjects = @(git log --reverse --format=%s $range -- src/ChudikChat.App src/ChudikChat.Core build)
+          if ($LASTEXITCODE -ne 0) { throw "не удалось прочесть историю (код $LASTEXITCODE)" }
+
+          $changes = @($subjects -notmatch '^(Версия|Сборка) ' | ForEach-Object { "- $_" }) -join "`n"
+          if (-not $changes) { $changes = 'Сам Чудик не изменился.' }
+
           $notes = @"
           Чудик $v — сборки для Windows, Android и macOS. Устройства должны
           быть в одной домашней сети.
+
+          ## Что нового
+
+          $changes
 
           ## Windows, x64
 
