@@ -45,9 +45,7 @@ public partial class MainPage : ContentPage
         BindingContext = model;
         model.PropertyChanged += OnModelPropertyChanged;
 
-        // Клавиатура ужимает список, а список при уменьшении держится за верхний
-        // край — последние сообщения уходят вниз за границу видимой части.
-        MessagesView.SizeChanged += (_, _) => ScrollToLastMessage();
+        WatchListSize();
 
         // Нативный обработчик доступен только после того, как создан платформенный вид.
         Loaded += (_, _) => FileDrop.Attach(this, OnFilesDropped);
@@ -221,6 +219,36 @@ public partial class MainPage : ContentPage
     {
         if (e.Action == NotifyCollectionChangedAction.Add)
             ScrollToLastMessage();
+    }
+
+    /// <summary>Прокручивает переписку к концу, когда меняется размер списка.</summary>
+    /// <remarks>
+    /// Список при уменьшении держится за верхний край, и последние сообщения уходят вниз
+    /// за границу видимой части. Ужимают его клавиатура на телефоне, строки передач,
+    /// растущее поле ввода и само окно.
+    ///
+    /// На Windows — по событию нативного списка. SizeChanged от MAUI приходит посреди
+    /// раскладки: у MAUI размер уже новый, а нативный список его ещё не получил. Последнее
+    /// сообщение в нём пока на экране, прокручивать MakeVisible нечего, — и тут же список
+    /// ужимается. Прокрутка отставала на одну смену размера, и каждая новая строка передачи
+    /// прятала под нижний край столько, сколько занимала сама.
+    ///
+    /// Нативное событие приходит, когда список уже разложен, а кадр ещё не показан. Очередь
+    /// диспетчера, как в <see cref="ScrollToOpenedChat"/>, тоже довела бы до конца, но кадром
+    /// позже: при каждой новой строке передачи последнее сообщение мигало бы.
+    /// </remarks>
+    private void WatchListSize()
+    {
+#if WINDOWS
+        // Как и у поля ввода: нативный вид создаётся один раз, и подписка не задвоится.
+        MessagesView.HandlerChanged += (_, _) =>
+        {
+            if (MessagesView.Handler?.PlatformView is Microsoft.UI.Xaml.FrameworkElement list)
+                list.SizeChanged += (_, _) => ScrollToLastMessage();
+        };
+#else
+        MessagesView.SizeChanged += (_, _) => ScrollToLastMessage();
+#endif
     }
 
     /// <summary>Прокручивает к концу только что открытую переписку.</summary>
