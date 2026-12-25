@@ -232,13 +232,31 @@ public partial class MainViewModel : ObservableObject
 
     private void ApplyTransfer(TransferProgress progress)
     {
-        var transfer = GetOrCreate(progress.Peer).ApplyTransfer(progress);
+        var peer = FindByTransfer(progress.TransferId) ?? GetOrCreate(progress.Peer);
+        var transfer = peer.ApplyTransfer(progress);
 
         if (transfer.State == TransferState.Running)
             WatchRate(transfer);
         else if (_running.Remove(transfer) && _running.Count == 0)
             _rateTimer?.Stop();
     }
+
+    /// <summary>
+    /// Собеседник, в переписке которого стоит эта незаконченная передача. null — её ещё нигде нет.
+    /// </summary>
+    /// <remarks>
+    /// Искать собеседника по идентификатору из отчёта мало. Движок до конца передачи называет
+    /// того, с кем она началась, а строка за это время могла перейти к новому идентификатору —
+    /// см. <see cref="Reclaim"/>. По старому таблица уже ничего не находит, и ответ на такое
+    /// предложение заводил вторую строку, «Без имени» и зелёную навсегда, а передача
+    /// в переписке так и ждала решения.
+    ///
+    /// Законченные не в счёт. Номер входящей передачи придумывает отправитель, и под номером
+    /// уже прошедшей чужое встало бы не в свою переписку. Среди незаконченных одинаковых
+    /// номеров не бывает — за этим следит движок.
+    /// </remarks>
+    private PeerViewModel? FindByTransfer(Guid transferId) =>
+        Peers.FirstOrDefault(peer => peer.Transfers.Any(t => t.TransferId == transferId && !t.IsFinished));
 
     private void WatchRate(TransferViewModel transfer)
     {
@@ -303,7 +321,7 @@ public partial class MainViewModel : ObservableObject
             return TransferDecision.Decline("получатель отказался");
 
         // Без ожидания: отправителю нужен ответ, а не то, что у нас на экране.
-        OnUi(() => _ = OpenChatAsync(offer.Peer));
+        OnUi(() => _ = OpenChatAsync(offer.TransferId));
 
         var root = await PlatformEnvironment.EnsureWritableAsync(Engine.DownloadRoot).ConfigureAwait(false);
         return TransferDecision.Accept(root);
@@ -317,15 +335,20 @@ public partial class MainViewModel : ObservableObject
     /// в это время и есть ответ — см. <see cref="DeliverShare"/>, — и то, чем поделились,
     /// ушло бы тому, от кого всего лишь приняли файл. Приём тогда видно по заливке в списке.
     ///
-    /// Строку ищем, а не заводим: она появилась вместе с предложением. Нет её, только если
-    /// собеседник успел перезапустить Чудика и строка перешла к его новому идентификатору —
-    /// см. <see cref="Reclaim"/>. Передача тогда уже сорвана, и показывать нечего.
+    /// Строку ищем, а не заводим: она появилась вместе с предложением. Ищем по передаче:
+    /// собеседник мог успеть перезапустить Чудика. Принимать тогда уже нечего, но почему,
+    /// написано в той же переписке.
+    ///
+    /// Ищем до ожидания. Пока снимаются страницы, передача может и закончиться,
+    /// а законченную <see cref="FindByTransfer"/> не видит.
     /// </remarks>
-    private async Task OpenChatAsync(PeerId id)
+    private async Task OpenChatAsync(Guid transferId)
     {
+        var peer = FindByTransfer(transferId);
+
         await AppShell.ShowMainPageAsync();
 
-        if (_pendingShare is null && _byId.TryGetValue(id, out var peer))
+        if (_pendingShare is null && peer is not null)
             SelectedPeer = peer;
     }
 

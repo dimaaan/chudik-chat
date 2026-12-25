@@ -20,6 +20,40 @@ public static class TransferReceiver
     /// <summary>Сколько после отказа ждём, пока отправитель прочтёт причину и закроет соединение.</summary>
     public static readonly TimeSpan RefusalGrace = TimeSpan.FromSeconds(5);
 
+    /// <summary>Почему принятая передача не началась: на том конце уже никого.</summary>
+    public const string SenderGone = "отправитель не дождался ответа";
+
+    /// <summary>
+    /// Отвечает на предложение. <c>false</c> — отвечать уже некому, см. <see cref="SenderGone"/>.
+    /// </summary>
+    /// <remarks>
+    /// Человек решает минуты, а то и часы, и отправитель за это время мог отменить передачу,
+    /// устать ждать или упасть. Соединение тогда закрыто, но заметить это было некому:
+    /// пока решение не принято, из него никто не читает.
+    ///
+    /// Пропавший из сети закрыть соединение не успел, и ответ уходит ему как живому.
+    /// Сброс приходит следом, и узнаёт о нём уже <see cref="RunAsync"/>.
+    /// </remarks>
+    public static async Task<bool> AnswerAsync(Stream stream, TransferDecisionFrame answer, CancellationToken ct)
+    {
+        try
+        {
+            // До ответа отправитель молчит. Чтение, которое готово завершиться, когда читать
+            // нечего, бывает только у соединения, которое он закрыл.
+            if (stream is NetworkStream { Socket: var socket }
+                && socket.Poll(0, SelectMode.SelectRead)
+                && socket.Available == 0)
+                return false;
+
+            await FrameCodec.WriteAsync(stream, answer, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or SocketException && !ct.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Сообщает отправителю, почему приём сорвался, — так, чтобы причина до него дошла.
     /// Не бросает: соединение к этому моменту может быть уже порвано.
@@ -84,7 +118,17 @@ public static class TransferReceiver
             {
                 ct.ThrowIfCancellationRequested();
 
-                var frame = await FrameCodec.ReadAsync(stream, ct).ConfigureAwait(false);
+                WireFrame? frame;
+                try
+                {
+                    frame = await FrameCodec.ReadAsync(stream, ct).ConfigureAwait(false);
+                }
+                catch (IOException e) when (expectedIndex == 0 && !ct.IsCancellationRequested)
+                {
+                    // Сброс вместо первой же записи — это ответ на наше согласие.
+                    // Посреди передачи он значит другое, и там текст ошибки остаётся как есть.
+                    throw new ProtocolException(SenderGone, e);
+                }
 
                 if (frame is TransferEndFrame end)
                 {

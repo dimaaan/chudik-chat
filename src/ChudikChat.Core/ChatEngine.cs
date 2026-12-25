@@ -495,7 +495,8 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
 
             if (!decision.Accepted)
             {
-                await FrameCodec.WriteAsync(stream, new TransferDecisionFrame
+                // Дошёл ли ответ, не важно: отказ остаётся отказом, даже если сказать о нём некому.
+                await TransferReceiver.AnswerAsync(stream, new TransferDecisionFrame
                 {
                     TransferId = offer.TransferId,
                     Accepted = false,
@@ -509,11 +510,14 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
             var peerFolder = ReceivedLayout.PeerFolder(decision.DestinationRoot ?? DownloadRoot, displayName);
             staging = ReceivedLayout.CreateStaging(peerFolder, tracker.RootName);
 
-            await FrameCodec.WriteAsync(stream, new TransferDecisionFrame
+            var answered = await TransferReceiver.AnswerAsync(stream, new TransferDecisionFrame
             {
                 TransferId = offer.TransferId,
                 Accepted = true,
             }, cts.Token).ConfigureAwait(false);
+
+            if (!answered)
+                throw new ProtocolException(TransferReceiver.SenderGone);
 
             PublishProgress(tracker, TransferState.Running, force: true);
 

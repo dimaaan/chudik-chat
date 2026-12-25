@@ -1,9 +1,11 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using ChudikChat.Core;
 using ChudikChat.Core.Model;
 using ChudikChat.Core.Transfer;
+using ChudikChat.Core.Wire;
 
 namespace ChudikChat.Core.Tests;
 
@@ -307,6 +309,48 @@ public sealed class TransferTests : IDisposable
         }
     }
 
+    /// <summary>Как пропал отправитель, чьё предложение ждало решения.</summary>
+    public enum Departure
+    {
+        /// <summary>Процесс убит: соединение сброшено ещё до ответа.</summary>
+        Crashed,
+
+        /// <summary>Отменил или устал ждать: соединение закрыто штатно, тоже до ответа.</summary>
+        Left,
+
+        /// <summary>Пропал из сети: соединение выглядит целым, сброс приходит уже на сам ответ.</summary>
+        Unreachable,
+
+        /// <summary>Ответа дождался, но начать не смог: скажем, файл за это время удалили.</summary>
+        GaveUpAfterAnswer,
+    }
+
+    [Theory]
+    [InlineData(Departure.Crashed, "отправитель не дождался ответа")]
+    [InlineData(Departure.Left, "отправитель не дождался ответа")]
+    [InlineData(Departure.Unreachable, "отправитель не дождался ответа")]
+    [InlineData(Departure.GaveUpAfterAnswer, "отправитель закрыл соединение, не завершив передачу")]
+    public async Task Accepting_a_stale_offer_names_the_reason(Departure departure, string reason)
+    {
+        var outcome = await AnswerToVanishedSenderAsync(departure, TransferDecision.Accept(Downloads));
+
+        Assert.Equal(TransferState.Failed, outcome.State);
+        Assert.Equal(reason, outcome.Error);
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(Downloads, "Алиса")));
+    }
+
+    [Theory]
+    [InlineData(Departure.Crashed)]
+    [InlineData(Departure.Left)]
+    [InlineData(Departure.Unreachable)]
+    public async Task Declining_a_stale_offer_is_still_a_decline(Departure departure)
+    {
+        var outcome = await AnswerToVanishedSenderAsync(departure, TransferDecision.Decline("не сегодня"));
+
+        Assert.Equal(TransferState.Declined, outcome.State);
+        Assert.Equal("не сегодня", outcome.Error);
+    }
+
     [Fact]
     public async Task Sender_that_escapes_the_destination_is_refused()
     {
@@ -416,6 +460,89 @@ public sealed class TransferTests : IDisposable
 
         Assert.NotNull(destination);
         return (progress, destination!);
+    }
+
+    /// <summary>
+    /// Предлагает Бобу файл, пропадает указанным образом и возвращает итог передачи у Боба,
+    /// ответившего на такое предложение.
+    /// </summary>
+    /// <remarks>
+    /// Отправитель самодельный: настоящий движок, закрываясь, закрывает соединение штатно,
+    /// и сброса — того, что остаётся от убитого процесса, — от него не добиться.
+    /// </remarks>
+    private static async Task<TransferProgress> AnswerToVanishedSenderAsync(
+        Departure departure,
+        TransferDecision decision)
+    {
+        await using var bob = new ChatEngine { LocalDisplayName = "Боб" };
+
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource<TransferDecision>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bob.TransferDecider = (_, _) =>
+        {
+            asked.TrySetResult();
+            return answer.Task;
+        };
+
+        var outcome = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bob.TransferChanged += p =>
+        {
+            if (p.State is not (TransferState.Offered or TransferState.Running))
+                outcome.TrySetResult(p);
+        };
+
+        await bob.StartAsync();
+
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        await socket.ConnectAsync(IPAddress.Loopback, bob.ListenPort, TestToken);
+        await using var stream = new NetworkStream(socket, ownsSocket: false);
+
+        await FrameCodec.WriteAsync(
+            stream,
+            new IdentifyFrame { PeerId = PeerId.New(), DisplayName = "Алиса", ListenPort = 9 },
+            TestToken);
+        Assert.IsType<IdentifyFrame>(await FrameCodec.ReadAsync(stream, TestToken));
+
+        await FrameCodec.WriteAsync(
+            stream,
+            new TransferOfferFrame
+            {
+                TransferId = Guid.NewGuid(),
+                RootName = "отчёт.txt",
+                IsDirectory = false,
+                EntryCount = 1,
+                FileCount = 1,
+                TotalBytes = 6,
+            },
+            TestToken);
+
+        await asked.Task.WaitAsync(Patience);
+
+        if (departure is Departure.Crashed or Departure.Left)
+        {
+            Leave(abruptly: departure is Departure.Crashed);
+
+            // Ответ — заведомо после ухода: конец соединения должен успеть дойти до Боба.
+            await Task.Delay(200, TestToken);
+            answer.SetResult(decision);
+        }
+        else
+        {
+            answer.SetResult(decision);
+            await FrameCodec.ReadAsync(stream, TestToken);
+            Leave(abruptly: departure is Departure.Unreachable);
+        }
+
+        return await outcome.Task.WaitAsync(Patience);
+
+        void Leave(bool abruptly)
+        {
+            // Нулевое ожидание при закрытии и есть сброс вместо штатного завершения.
+            if (abruptly)
+                socket.LingerState = new LingerOption(true, 0);
+
+            socket.Dispose();
+        }
     }
 
     /// <summary>Знакомит движки напрямую по адресу, чтобы тест не зависел от обнаружения.</summary>
