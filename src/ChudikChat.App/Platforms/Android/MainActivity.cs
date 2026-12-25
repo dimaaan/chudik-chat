@@ -36,6 +36,15 @@ namespace ChudikChat.App;
 public class MainActivity : MauiAppCompatActivity
 {
     /// <summary>Пришло «Поделиться»: вернувшись на экран, показать главную страницу.</summary>
+    /// <remarks>
+    /// Иначе поделившийся из галереи вернулся бы в Чудика на «О программе»: плашка
+    /// с вопросом «кому» и список, из которого выбирают, остались бы под ней.
+    ///
+    /// Из OnResume, а не прямо из OnNewIntent: интент приходит, пока активити ещё
+    /// не возобновлена, а на Android 8 — и вовсе в остановленную, с уже сохранённым
+    /// состоянием. Переходы Shell на Android — транзакции фрагментов, и после
+    /// сохранения состояния они бросают IllegalStateException.
+    /// </remarks>
     private bool _showMainOnResume;
 
     protected override void OnCreate(Bundle? savedInstanceState)
@@ -61,7 +70,7 @@ public class MainActivity : MauiAppCompatActivity
         if (_showMainOnResume)
         {
             _showMainOnResume = false;
-            await ShowMainPageAsync();
+            await AppShell.ShowMainPageAsync();
         }
 
         // Службу запускаем, пока приложение на виду: с Android 14 запуск службы
@@ -99,31 +108,6 @@ public class MainActivity : MauiAppCompatActivity
 
         IPlatformApplication.Current?.Services.GetService<MainViewModel>()?.AcceptShare(share);
         _showMainOnResume = true;
-    }
-
-    /// <summary>
-    /// Снимает страницы поверх главной — сейчас это «О программе».
-    /// </summary>
-    /// <remarks>
-    /// Иначе поделившийся из галереи вернулся бы в Чудика на «О программе»: плашка
-    /// с вопросом «кому» и список, из которого выбирают, остались бы под ней.
-    ///
-    /// Из OnResume, а не прямо из OnNewIntent: интент приходит, пока активити ещё
-    /// не возобновлена, а на Android 8 — и вовсе в остановленную, с уже сохранённым
-    /// состоянием. Переходы Shell на Android — транзакции фрагментов, и после
-    /// сохранения состояния они бросают IllegalStateException.
-    /// </remarks>
-    private static async Task ShowMainPageAsync()
-    {
-        try
-        {
-            if (Shell.Current is { Navigation.NavigationStack.Count: > 1 } shell)
-                await shell.Navigation.PopToRootAsync(animated: false);
-        }
-        catch (Exception)
-        {
-            // Не вышло — «Назад» вернёт к плашке и так.
-        }
     }
 
     /// <summary>

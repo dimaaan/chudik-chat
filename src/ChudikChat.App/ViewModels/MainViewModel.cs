@@ -302,8 +302,31 @@ public partial class MainViewModel : ObservableObject
         if (!accepted)
             return TransferDecision.Decline("получатель отказался");
 
+        // Без ожидания: отправителю нужен ответ, а не то, что у нас на экране.
+        OnUi(() => _ = OpenChatAsync(offer.Peer));
+
         var root = await PlatformEnvironment.EnsureWritableAsync(Engine.DownloadRoot).ConfigureAwait(false);
         return TransferDecision.Accept(root);
+    }
+
+    /// <summary>
+    /// Открывает переписку с тем, чью передачу приняли: её ход, «Отмена» и «Открыть» — там.
+    /// </summary>
+    /// <remarks>
+    /// Пока «Поделиться» ждёт, кому отправить, переписка не открывается. Выбор собеседника
+    /// в это время и есть ответ — см. <see cref="DeliverShare"/>, — и то, чем поделились,
+    /// ушло бы тому, от кого всего лишь приняли файл. Приём тогда видно по заливке в списке.
+    ///
+    /// Строку ищем, а не заводим: она появилась вместе с предложением. Нет её, только если
+    /// собеседник успел перезапустить Чудика и строка перешла к его новому идентификатору —
+    /// см. <see cref="Reclaim"/>. Передача тогда уже сорвана, и показывать нечего.
+    /// </remarks>
+    private async Task OpenChatAsync(PeerId id)
+    {
+        await AppShell.ShowMainPageAsync();
+
+        if (_pendingShare is null && _byId.TryGetValue(id, out var peer))
+            SelectedPeer = peer;
     }
 
     // ─── Команды ─────────────────────────────────────────────────────────────

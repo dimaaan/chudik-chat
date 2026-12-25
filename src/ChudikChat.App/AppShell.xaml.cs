@@ -23,4 +23,24 @@ public partial class AppShell : Shell
         // Страницу по маршруту создаёт контейнер, как и всё остальное здесь.
         Routing.RegisterRoute("about", typeof(AboutPage));
     }
+
+    /// <summary>
+    /// Снимает страницы поверх главной — сейчас это «О программе».
+    /// </summary>
+    /// <remarks>
+    /// Нужно, когда на главной появляется то, что человек должен увидеть сразу: переписка
+    /// после «Принять» или вопрос, кому отправить то, чем поделились.
+    /// </remarks>
+    public static async Task ShowMainPageAsync()
+    {
+        try
+        {
+            if (Current is { Navigation.NavigationStack.Count: > 1 } shell)
+                await shell.Navigation.PopToRootAsync(animated: false);
+        }
+        catch (Exception)
+        {
+            // Не вышло — «Назад» вернёт на главную и так.
+        }
+    }
 }
