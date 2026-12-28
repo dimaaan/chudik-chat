@@ -57,8 +57,39 @@ public static class FileDrop
                 deferral.Complete();
             }
         };
+#elif MACCATALYST
+        if (element.Handler?.PlatformView is UIKit.UIView native)
+            Platforms.MacCatalyst.FinderDrop.Attach(native, onDropped);
 #else
         _ = element;
+        _ = onDropped;
+#endif
+    }
+
+    /// <summary>
+    /// Пропускает перетащенное сквозь список к странице. Нужно тоже только на macOS.
+    /// </summary>
+    public static void LetThrough(CollectionView list)
+    {
+#if MACCATALYST
+        if (list.Handler?.PlatformView is UIKit.UIView native)
+            Platforms.MacCatalyst.FinderDrop.LetThrough(native);
+#else
+        _ = list;
+#endif
+    }
+
+    /// <summary>
+    /// Приём файлов в поле ввода. Нужно только на macOS: там поле перехватывает перетащенное
+    /// раньше страницы.
+    /// </summary>
+    public static void AttachToEditor(Editor editor, Action<IReadOnlyList<string>> onDropped)
+    {
+#if MACCATALYST
+        if (editor.Handler?.PlatformView is UIKit.UITextView native)
+            Platforms.MacCatalyst.FinderDrop.AttachToText(native, onDropped);
+#else
+        _ = editor;
         _ = onDropped;
 #endif
     }

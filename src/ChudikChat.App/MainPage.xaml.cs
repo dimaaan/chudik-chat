@@ -50,9 +50,16 @@ public partial class MainPage : ContentPage
         // Нативный обработчик доступен только после того, как создан платформенный вид.
         Loaded += (_, _) => FileDrop.Attach(this, OnFilesDropped);
 
+        foreach (var list in new[] { PeersView, MessagesView, TransfersView })
+            list.Loaded += (_, _) => FileDrop.LetThrough(list);
+
         // По появлению нативного вида у самого поля: вид создаётся один раз,
         // и подписка на Enter не задвоится, как бы ни ходили по страницам.
-        DraftEditor.HandlerChanged += (_, _) => SendOnEnter.Attach(DraftEditor, model.SendCommand);
+        DraftEditor.HandlerChanged += (_, _) =>
+        {
+            SendOnEnter.Attach(DraftEditor, model.SendCommand);
+            FileDrop.AttachToEditor(DraftEditor, OnFilesDropped);
+        };
     }
 
     private void OnFilesDropped(IReadOnlyList<string> paths)
@@ -60,6 +67,13 @@ public partial class MainPage : ContentPage
         if (_model.SelectedPeer is not { } peer)
         {
             _model.Status = "сначала выберите, кому отправить";
+            return;
+        }
+
+        // Например, картинка прямо со страницы в браузере.
+        if (paths.Count == 0)
+        {
+            _model.Status = "это не файл с диска — сначала сохраните его";
             return;
         }
 

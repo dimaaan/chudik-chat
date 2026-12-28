@@ -277,6 +277,7 @@
                 BackgroundColor="{AppThemeBinding Light=#FAFBFD, Dark=#1F2126}">
 
                 <CollectionView
+                    x:Name="PeersView"
                     Grid.Row="0"
                     ItemsSource="{Binding Peers}"
                     SelectedItem="{Binding SelectedPeer, Mode=TwoWay}"
@@ -756,6 +757,7 @@
                         Command="{Binding CloseTransfersCommand}" />
 
                     <CollectionView
+                        x:Name="TransfersView"
                         Grid.Row="1"
                         MaximumHeightRequest="180"
                         ItemsSource="{Binding SelectedPeer.Transfers}">
