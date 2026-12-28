@@ -148,9 +148,24 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
 
         _loop = Task.Run(() => RunEventLoopAsync(_lifetime.Token), CancellationToken.None);
         _accept = Task.Run(() => _listener.RunAsync(HandleInboundAsync, _lifetime.Token), CancellationToken.None);
-        _discoveryTask = Task.Run(() => _discovery.RunAsync(_lifetime.Token), CancellationToken.None);
+        _discoveryTask = Task.Run(() => RunDiscoveryAsync(_lifetime.Token), CancellationToken.None);
         _expiryTask = Task.Run(() => RunExpiryAsync(_lifetime.Token), CancellationToken.None);
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Без поиска соседей Чудик выглядит исправным, просто список пуст. Поэтому о сбое говорим.
+    /// </summary>
+    private async Task RunDiscoveryAsync(CancellationToken ct)
+    {
+        try
+        {
+            await _discovery.RunAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            Publish(new DiagnosticEvent($"поиск собеседников не работает: {e.Message}"));
+        }
     }
 
     /// <summary>Интерфейсы, на которых сейчас ведётся обнаружение.</summary>
