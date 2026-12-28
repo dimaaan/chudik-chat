@@ -78,4 +78,60 @@ public sealed class ReceivedLayoutTests : IDisposable
         Assert.Equal("новое", File.ReadAllText(Path.Combine(placed, "море.jpg")));
         Assert.Equal("старое", File.ReadAllText(Path.Combine(peer, "отпуск", "море.jpg")));
     }
+
+    [Theory]
+    [InlineData(false)]
+    // Папки пустые нарочно: непустую rename не заместит и сам, а пустую — молча.
+    [InlineData(true)]
+    public void Namesakes_settled_at_once_all_survive(bool isDirectory)
+    {
+        const int Rounds = 50;
+        const int Count = 4;
+
+        for (var round = 0; round < Rounds; round++)
+        {
+            var peer = Path.Combine(_sandbox, $"Вася {round}");
+            var stagings = new string[Count];
+
+            for (var i = 0; i < Count; i++)
+            {
+                stagings[i] = ReceivedLayout.CreateStaging(peer, "фото.jpg");
+                var entry = Path.Combine(stagings[i], "фото.jpg");
+
+                if (isDirectory)
+                    Directory.CreateDirectory(entry);
+                else
+                    File.WriteAllText(entry, $"{i}");
+            }
+
+            // Отдельные потоки и барьер: все переносы начинаются разом.
+            using var start = new Barrier(Count);
+            var placed = new string[Count];
+            var errors = new Exception?[Count];
+            var threads = Enumerable.Range(0, Count).Select(i => new Thread(() =>
+            {
+                start.SignalAndWait();
+                try
+                {
+                    placed[i] = ReceivedLayout.Settle(stagings[i], peer);
+                }
+                catch (Exception e)
+                {
+                    errors[i] = e;
+                }
+            })).ToArray();
+
+            foreach (var thread in threads)
+                thread.Start();
+            foreach (var thread in threads)
+                thread.Join();
+
+            Assert.All(errors, Assert.Null);
+            Assert.Equal(Count, Directory.GetFileSystemEntries(peer).Length);
+            Assert.Equal(Count, placed.Distinct().Count());
+
+            if (!isDirectory)
+                Assert.All(Enumerable.Range(0, Count), i => Assert.Equal($"{i}", File.ReadAllText(placed[i])));
+        }
+    }
 }

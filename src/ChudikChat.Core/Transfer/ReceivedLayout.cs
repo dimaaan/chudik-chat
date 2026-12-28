@@ -14,6 +14,14 @@ namespace ChudikChat.Core.Transfer;
 /// </remarks>
 internal static class ReceivedLayout
 {
+    /// <summary>
+    /// Под ней выбирается свободное имя и делается перенос: порознь они гонку не выдерживают.
+    /// </summary>
+    /// <remarks>
+    /// Одна на процесс, а не на папку: перенос — это переименование, ждать под ней нечего.
+    /// </remarks>
+    private static readonly Lock Placing = new();
+
     /// <summary>Папка собеседника внутри <paramref name="root"/>.</summary>
     public static string PeerFolder(string root, string peerName) =>
         Path.Combine(root, PathSanitizer.ToSafeFolderName(peerName));
@@ -75,7 +83,22 @@ internal static class ReceivedLayout
         return $"{name[..^extension.Length]} ({number}){extension}";
     }
 
+    /// <remarks>
+    /// Полагаться на отказ самого переноса нельзя. На Unix File.Move без перезаписи сначала
+    /// смотрит, есть ли файл, а потом зовёт rename, который молча замещает занявшего имя
+    /// в промежутке; Directory.Move так же замещает пустую папку. С телефона файлы идут
+    /// параллельными передачами, и из двух тёзок оставался один. Поэтому — блокировка.
+    ///
+    /// От других процессов она не защищает: на Unix остаётся крошечное окно между проверкой
+    /// и rename, если то же имя в тот же миг займёт кто-то посторонний.
+    /// </remarks>
     private static string MoveToFreeName(string source, string folder, bool isDirectory)
+    {
+        lock (Placing)
+            return MoveToFreeNameLocked(source, folder, isDirectory);
+    }
+
+    private static string MoveToFreeNameLocked(string source, string folder, bool isDirectory)
     {
         var name = Path.GetFileName(source);
         var number = 0;
@@ -90,7 +113,6 @@ internal static class ReceivedLayout
 
             try
             {
-                // Оба переноса отказывают, если имя занято, — перезаписи здесь не бывает.
                 if (isDirectory)
                     Directory.Move(PathSanitizer.ForFileSystem(source), PathSanitizer.ForFileSystem(target));
                 else
@@ -100,8 +122,8 @@ internal static class ReceivedLayout
             }
             catch (IOException) when (Exists(target))
             {
-                // Имя заняли между проверкой и переносом: с телефона файлы идут
-                // параллельными передачами. Берём следующее.
+                // Имя между проверкой и переносом занял другой процесс, и система
+                // это заметила. Берём следующее.
             }
         }
     }
