@@ -103,6 +103,8 @@ public static class TransferReceiver
         Action<int> onEntryCompleted,
         CancellationToken ct)
     {
+        TransferLiveness.Watch(stream);
+
         var seen = new HashSet<string>(
             PathSanitizer.PathComparison == StringComparison.Ordinal
                 ? StringComparer.Ordinal

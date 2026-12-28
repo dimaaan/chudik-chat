@@ -456,6 +456,48 @@ public sealed class TransferTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_sandbox, "побег.txt")), "запись ушла за пределы папки назначения");
     }
 
+    /// <summary>
+    /// Собеседника, пропавшего молча, на одной машине не изобразить: соединение за него
+    /// закроет система. Поэтому проверяется, что системе велено его искать — и только
+    /// во время пересылки, а не пока получатель думает.
+    /// </summary>
+    [Fact]
+    public async Task Both_sides_watch_for_a_silent_peer_once_accepted()
+    {
+        using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        listener.Listen();
+
+        using var sending = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        await sending.ConnectAsync(listener.LocalEndPoint!, TestToken);
+        using var receiving = await listener.AcceptAsync(TestToken);
+
+        await using var senderStream = new NetworkStream(sending, ownsSocket: false);
+        await using var receiverStream = new NetworkStream(receiving, ownsSocket: false);
+
+        var id = Guid.NewGuid();
+        var source = new ThrottledSource("фото.jpg", 1024, TimeSpan.Zero);
+        var send = TransferSender.RunAsync(
+            senderStream, id, source, new TransferSummary(1, 1, 1024), _ => { }, _ => { }, TestToken);
+
+        var offer = Assert.IsType<TransferOfferFrame>(await FrameCodec.ReadAsync(receiverStream, TestToken));
+        Assert.False(IsWatched(sending));
+        Assert.False(IsWatched(receiving));
+
+        await TransferReceiver.AnswerAsync(
+            receiverStream, new TransferDecisionFrame { TransferId = id, Accepted = true }, TestToken);
+        await TransferReceiver.RunAsync(receiverStream, offer, _sandbox, _ => { }, _ => { }, TestToken);
+        await FrameCodec.WriteAsync(receiverStream, new AckFrame { MessageId = id }, TestToken);
+        await send.WaitAsync(Patience, TestToken);
+
+        Assert.True(IsWatched(sending));
+        Assert.True(IsWatched(receiving));
+
+        static bool IsWatched(Socket socket) =>
+            (int)socket.GetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive)! != 0
+            && (int)socket.GetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime)! == 30;
+    }
+
     [Fact]
     public async Task Transfer_does_not_block_the_chat()
     {

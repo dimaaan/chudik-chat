@@ -245,7 +245,7 @@ public partial class MainViewModel : ObservableObject
         else if (_running.Remove(transfer) && _running.Count == 0)
             _rateTimer?.Stop();
 
-        ScreenAwake.Follow(transfer);
+        StayAwake.Follow(transfer);
     }
 
     /// <summary>

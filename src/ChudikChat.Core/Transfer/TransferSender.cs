@@ -49,6 +49,7 @@ public static class TransferSender
         }, ct).ConfigureAwait(false);
 
         await ReadDecisionAsync(stream, transferId, ct).ConfigureAwait(false);
+        TransferLiveness.Watch(stream);
 
         // Читать NetworkStream и писать в него можно одновременно, если читатель один
         // и писатель один. Здесь так и есть: читает только слушатель, пишет только отправка.
