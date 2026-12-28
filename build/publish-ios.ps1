@@ -21,11 +21,11 @@
 
 .EXAMPLE
     ./build/publish-ios.ps1
-    ./build/publish-ios.ps1 -Version 2.3.42 -VersionCode 42
+    ./build/publish-ios.ps1 -Version 2.4.42 -VersionCode 42
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '2.3.0',
+    [string]$Version = '2.4.0',
     [int]$VersionCode = 1
 )
 
