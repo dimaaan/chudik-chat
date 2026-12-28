@@ -5,13 +5,13 @@ using System.Runtime.InteropServices;
 namespace ChudikChat.App.Services;
 
 /// <summary>
-/// Звук на входящее: сообщение или предложение передачи. Системный, а не свой.
+/// Звук на входящее: сообщение или предложение передачи. Свой, один на всех ОС:
+/// любопытное «Уи?» из <c>Resources/Raw/chudik.wav</c>.
 /// </summary>
 /// <remarks>
-/// Своего звукового файла в ресурсах намеренно нет. Системный звук ничего
-/// не весит, не тянет за собой проигрыватель и — главное — подчиняется тому,
-/// что человек уже настроил: громкости, схеме звуков, режиму «не беспокоить».
-/// Цена в том, что на разных ОС он разный, и это осознанный размен.
+/// Голос свой, но решает по-прежнему человек: где система позволяет узнать, что
+/// звук уведомлений выключен, Чудик молчит. Это Windows и Android. На iPhone
+/// звук глушит выключатель.
 ///
 /// На Android звук идёт мимо уведомлений, и не по лени. Канал
 /// <c>chudik-presence</c> из <c>ChudikForegroundService</c> создан с важностью
@@ -27,8 +27,10 @@ public static class NotificationSound
     /// На Windows перезапуск звука поверх играющего даёт дёрганый обрубок,
     /// на Android — наложение. Одного звука на пачку достаточно: он сообщает,
     /// что пришло новое, а сколько именно — видно на экране.
+    ///
+    /// Пауза длиннее самого звука, он идёт 0,44 секунды.
     /// </summary>
-    private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(500);
 
     private static DateTime _lastPlayed = DateTime.MinValue;
 
@@ -43,17 +45,20 @@ public static class NotificationSound
         try
         {
 #if WINDOWS
-            // Псевдоним из схемы звуков, а не файл: это штатный звук мгновенного
-            // сообщения, и человек может сменить или выключить его в настройках.
-            //
-            // SND_NODEFAULT обязателен. Без него выключенный звук события
-            // Windows подменяет звуком по умолчанию — то есть мы перебили бы
-            // прямо высказанное желание молчать.
-            //
-            // Возвращаемое значение не проверяется, и это не небрежность:
-            // PlaySound отдаёт TRUE даже для заведомо несуществующего
-            // псевдонима, так что отличить «сыграло» от «нет» по нему нельзя.
-            PlaySound("Notification.IM", IntPtr.Zero, SndAsync | SndNoDefault | SndAlias);
+            // Выключенный в схеме звуков сигнал мгновенного сообщения — прямо
+            // высказанное желание молчать: значение есть, но оно пустое.
+            using (var chosen = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"AppEvents\Schemes\Apps\.Default\Notification.IM\.Current"))
+            {
+                if (chosen?.GetValue(null) is "")
+                    return;
+            }
+
+            // SND_NODEFAULT: не найдя файла, Windows иначе сыграла бы звук по умолчанию.
+            PlaySound(
+                Path.Combine(AppContext.BaseDirectory, "chudik.wav"),
+                IntPtr.Zero,
+                SndAsync | SndNoDefault | SndFileName);
 #elif ANDROID
             var context = global::Android.App.Application.Context;
 
@@ -65,19 +70,31 @@ public static class NotificationSound
             if (uri is null)
                 return;
 
-            global::Android.Media.RingtoneManager.GetRingtone(context, uri)?.Play();
-#elif MACCATALYST
+            using var file = context.Assets!.OpenFd("chudik.wav");
+
+            var player = new global::Android.Media.MediaPlayer();
+            player.Completion += (_, _) => player.Release();
+
+            // Как уведомление, а не как музыка: своя громкость и беззвучный режим.
+            using var attributes = new global::Android.Media.AudioAttributes.Builder()
+                .SetUsage(global::Android.Media.AudioUsageKind.Notification)!
+                .SetContentType(global::Android.Media.AudioContentType.Sonification)!
+                .Build();
+
+            player.SetAudioAttributes(attributes);
+            player.SetDataSource(file.FileDescriptor, file.StartOffset, file.Length);
+            player.Prepare();
+            player.Start();
+
+            // Ссылка держит проигрыватель, пока он играет: иначе его заберёт сборщик мусора.
+            _player = player;
+#elif MACCATALYST || IOS
             // Экземпляр живёт до конца работы приложения. Освобождать его сразу
             // после запуска нельзя: воспроизведение асинхронное, и звук оборвётся.
-            _macSound ??= global::AudioToolbox.SystemSound.FromFile(
-                global::Foundation.NSUrl.FromFilename("/System/Library/Sounds/Ping.aiff"));
+            _sound ??= global::AudioToolbox.SystemSound.FromFile(
+                global::Foundation.NSBundle.MainBundle.GetUrlForResource("chudik", "wav")!);
 
-            _macSound?.PlaySystemSound();
-#elif IOS
-            // Настроенный человеком звук iOS приложениям не отдаёт. 1007 — номер сигнала
-            // входящего SMS; Apple номеров не публикует, но этот не меняется с первых версий.
-            // Выключатель звука на iPhone его глушит, и это правильно.
-            new global::AudioToolbox.SystemSound(1007).PlaySystemSound();
+            _sound?.PlaySystemSound();
 #endif
         }
         catch (Exception)
@@ -93,14 +110,16 @@ public static class NotificationSound
 #if WINDOWS
     private const uint SndAsync = 0x0001;
     private const uint SndNoDefault = 0x0002;
-    private const uint SndAlias = 0x0001_0000;
+    private const uint SndFileName = 0x0002_0000;
 
     [DllImport("winmm.dll", EntryPoint = "PlaySoundW", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PlaySound(string sound, IntPtr module, uint flags);
 #endif
 
-#if MACCATALYST
-    private static global::AudioToolbox.SystemSound? _macSound;
+#if ANDROID
+    private static global::Android.Media.MediaPlayer? _player;
+#elif MACCATALYST || IOS
+    private static global::AudioToolbox.SystemSound? _sound;
 #endif
 }
