@@ -498,6 +498,32 @@ public sealed class TransferTests : IDisposable
             && (int)socket.GetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime)! == 30;
     }
 
+    [Theory]
+    [InlineData(SocketError.TimedOut)]
+    [InlineData(SocketError.NetworkReset)]
+    [InlineData(SocketError.HostUnreachable)]
+    [InlineData(SocketError.HostDown)]
+    public void A_vanished_peer_is_named_in_plain_words(SocketError code)
+    {
+        // Так ошибку сокета заворачивает NetworkStream.
+        var error = new IOException("Unable to read data", new SocketException((int)code));
+
+        Assert.Equal(TransferLiveness.PeerGone, TransferLiveness.Describe(error));
+    }
+
+    [Fact]
+    public void Other_failures_keep_their_own_reason()
+    {
+        var reset = new IOException("сброс", new SocketException((int)SocketError.ConnectionReset));
+        var explained = new ProtocolException(
+            TransferReceiver.SenderGone,
+            new IOException("таймаут", new SocketException((int)SocketError.TimedOut)));
+
+        Assert.Equal("сброс", TransferLiveness.Describe(reset));
+        Assert.Equal("диск полон", TransferLiveness.Describe(new IOException("диск полон")));
+        Assert.Equal(TransferReceiver.SenderGone, TransferLiveness.Describe(explained));
+    }
+
     [Fact]
     public async Task Transfer_does_not_block_the_chat()
     {

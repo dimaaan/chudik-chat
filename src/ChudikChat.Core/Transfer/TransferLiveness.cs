@@ -18,13 +18,16 @@ namespace ChudikChat.Core.Transfer;
 /// Включается только на саму пересылку. Пока человек решает, принимать ли её, короткая
 /// пропажа сети предложению не мешает, и рвать соединение незачем.
 /// </remarks>
-internal static class TransferLiveness
+public static class TransferLiveness
 {
     // Вместе — минута тишины. Меньше нельзя: Wi-Fi, переходящий с точки на точку,
     // молчит секунды, и живую передачу это обрывать не должно.
     private const int IdleSeconds = 30;
     private const int ProbeIntervalSeconds = 10;
     private const int ProbeCount = 3;
+
+    /// <summary>Почему передача оборвалась: на том конце никто не отвечает.</summary>
+    public const string PeerGone = "собеседник пропал из сети";
 
     public static void Watch(Stream stream)
     {
@@ -43,5 +46,35 @@ internal static class TransferLiveness
         {
             // Соединение уже порвано. Причину назовёт первое же чтение или запись.
         }
+    }
+
+    /// <summary>
+    /// Причина обрыва словами для человека. Системный текст о пропаже собеседника
+    /// приходит на языке рантайма: «Unable to read data from the transport connection».
+    /// </summary>
+    /// <remarks>
+    /// Одну и ту же тишину системы называют по-разному. Обычно это таймаут; Windows
+    /// для сорвавшихся проб держит отдельный код, NetworkReset; а Linux, не найдя соседа
+    /// в своей же сети, отвечает, что хост недоступен. Сброс соединения сюда не входит:
+    /// его прислала та сторона, а значит, она на месте.
+    /// </remarks>
+    public static string Describe(Exception error)
+    {
+        for (var e = error; e is not null; e = e.InnerException)
+        {
+            if (e is SocketException
+                {
+                    SocketErrorCode: SocketError.TimedOut
+                    or SocketError.NetworkReset
+                    or SocketError.HostUnreachable
+                    or SocketError.HostDown
+                })
+            {
+                // Своё объяснение, если оно уже дано, точнее общего.
+                return error is ProtocolException ? error.Message : PeerGone;
+            }
+        }
+
+        return error.Message;
     }
 }

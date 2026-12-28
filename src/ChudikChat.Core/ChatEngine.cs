@@ -612,7 +612,7 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
                 return FinishInterrupted(tracker);
 
             Publish(new DiagnosticEvent($"{endpoint}: передача не удалась — {e.Message}"));
-            return Finish(tracker, TransferState.Failed, e.Message);
+            return Finish(tracker, TransferState.Failed, TransferLiveness.Describe(e));
         }
     }
 
@@ -734,7 +734,7 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
 
             var suspended = WasSuspended(tracker);
             var cancelled = !suspended && (tracker.CancelRequested || cts.IsCancellationRequested);
-            var reason = suspended ? SuspendedReason : e.Message;
+            var reason = suspended ? SuspendedReason : TransferLiveness.Describe(e);
 
             Finish(tracker, cancelled ? TransferState.Cancelled : TransferState.Failed, reason);
 
