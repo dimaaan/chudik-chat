@@ -186,14 +186,14 @@ public static class PlatformEnvironment
     /// </summary>
     /// <remarks>
     /// <see cref="Environment.SpecialFolder.UserProfile"/> под Mac Catalyst — это
-    /// NSHomeDirectory(), то есть контейнер приложения:
-    /// ~/Library/Containers/com.chudik.chat/Data. Контейнер Catalyst выдаёт всем
-    /// приложениям, а не только песочным, поэтому отсутствие
-    /// com.apple.security.app-sandbox ничего не меняет — принятые файлы уезжали бы
-    /// туда, где пользователь их в Finder не найдёт.
+    /// NSHomeDirectory(), а в песочнице он указывает на контейнер приложения:
+    /// ~/Library/Containers/com.chudik.chat/Data. Принятые файлы уезжали бы туда,
+    /// где пользователь их в Finder не найдёт.
     ///
     /// getpwuid читает запись в базе учётных записей и отдаёт pw_dir: путь мимо
-    /// контейнера. Это штатный способ, а не обход защиты — прав он не добавляет.
+    /// контейнера. Это штатный способ, а не обход защиты — прав он не добавляет:
+    /// с com.apple.security.app-sandbox в подписи запись по этому пути запрещена,
+    /// поэтому в Entitlements.plist его нет.
     /// Если macOS попросит разрешение на «Загрузки», это ожидаемо и правильно.
     /// </remarks>
     private static string? HomeOutsideContainer()

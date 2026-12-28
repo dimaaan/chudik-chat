@@ -2,9 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
     <dict>
-        <!-- Песочница обязательна для распространения через Mac App Store. -->
-        <key>com.apple.security.app-sandbox</key>
-        <true/>
+        <!--
+            Этот файл MAUI подключает к каждой сборке под Mac Catalyst сам.
+
+            com.apple.security.app-sandbox сюда сознательно НЕ добавлен: песочница
+            не даёт писать в ~/Downloads/ChudikChat, даже когда доступ к «Загрузкам»
+            разрешён в Системных настройках. Для Mac App Store она обязательна,
+            и там понадобится отдельный файл прав.
+        -->
 
         <!-- Исходящие соединения: мы звоним другим устройствам. -->
         <key>com.apple.security.network.client</key>
