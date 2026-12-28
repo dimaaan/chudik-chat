@@ -417,7 +417,7 @@ public sealed class UdpDiscoveryService : IDisposable
                 _rx.SetSocketOption(
                     SocketOptionLevel.IP,
                     SocketOptionName.AddMembership,
-                    new MulticastOption(_group, adapter.InterfaceIndex));
+                    GroupOn(adapter));
 
                 // Получилось — значит про следующий отказ здесь снова стоит сказать.
                 _joinFailuresReported.Remove(adapter.InterfaceIndex);
@@ -434,6 +434,18 @@ public sealed class UdpDiscoveryService : IDisposable
             }
         }
     }
+
+    /// <summary>Вступление в группу именно на этом интерфейсе.</summary>
+    /// <remarks>
+    /// На macOS интерфейс называем адресом: номер .NET там молча не учитывает, и система
+    /// выбирает интерфейс сама, по таблице маршрутов. С поднятым VPN это туннель — группа
+    /// оказывалась на нём, а домашняя сеть получала «Address already in use».
+    /// На остальных платформах номер работает, и он точнее: адрес может повториться.
+    /// </remarks>
+    private MulticastOption GroupOn(NetworkAdapter adapter) =>
+        OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst()
+            ? new MulticastOption(_group, adapter.Address)
+            : new MulticastOption(_group, adapter.InterfaceIndex);
 
     private async Task AdapterLoopAsync(CancellationToken ct)
     {

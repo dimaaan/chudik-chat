@@ -126,6 +126,38 @@ public class DiscoveryTests
         Assert.Equal(bob.LocalId, await bobIsGone.Task.WaitAsync(Patience));
     }
 
+    /// <summary>
+    /// На macOS .NET не смотрит на номер интерфейса, и вступление по номеру уходило каждый
+    /// раз на один и тот же — тот, через который идёт маршрут по умолчанию. Второе система
+    /// отклоняла: «Address already in use». С поднятым VPN без группы оставалась домашняя сеть.
+    /// </summary>
+    [Fact]
+    [Trait(Category, Multicast)]
+    public async Task Group_is_joined_on_every_adapter()
+    {
+        var loopback = new NetworkAdapter
+        {
+            InterfaceIndex = System.Net.NetworkInformation.NetworkInterface.LoopbackInterfaceIndex,
+            Address = System.Net.IPAddress.Loopback,
+            Mask = System.Net.IPAddress.Parse("255.0.0.0"),
+            Name = "петля",
+            Description = "петля",
+            IsLikelyVirtual = false,
+        };
+
+        var complaints = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var service = new UdpDiscoveryService(
+            () => new LocalBeacon(PeerId.New(), "тест", 1, null, PeerPlatforms.Local),
+            _ => { },
+            complaints.Enqueue,
+            options: new DiscoveryOptions { Adapters = () => [loopback, .. InterfaceScanner.ScanPreferred()] });
+
+        // Вступление в группу идёт до первого ожидания, поэтому отменённого запуска достаточно.
+        await service.RunAsync(new CancellationToken(canceled: true));
+
+        Assert.DoesNotContain(complaints, text => text.Contains("вступить в группу"));
+    }
+
     private static Task<PeerSnapshot> WaitFor(ChatEngine engine, PeerId expected)
     {
         var source = new TaskCompletionSource<PeerSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
