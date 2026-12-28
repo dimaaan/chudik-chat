@@ -69,7 +69,9 @@ jobs:
   version:
     name: Версия
     needs: tests
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Ручной запуск на main собирает релиз так же, как пуш: им догоняют пуш,
+    # пришедший, пока CI был выключен.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.compute.outputs.version }}
