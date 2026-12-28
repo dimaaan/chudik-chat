@@ -201,6 +201,95 @@ public class ChatEngineTests
         Assert.Equal(PeerPlatform.Unknown, seen.Platform);
     }
 
+    /// <summary>
+    /// iPhone свернули и вернули. Пока его нет, порт закрыт, а не молчит; вернулся он тем же
+    /// пиром и на том же порту — адрес, который соседи о нём помнят, остаётся верным.
+    /// </summary>
+    [Fact]
+    public async Task A_suspended_engine_is_unreachable_and_comes_back_as_itself()
+    {
+        await using var alice = new ChatEngine { LocalDisplayName = "Алиса" };
+        await using var phone = new ChatEngine { LocalDisplayName = "Телефон" };
+
+        await alice.StartAsync();
+        await phone.StartAsync();
+
+        var address = Loopback(phone.ListenPort);
+        Assert.Equal(MessageState.Delivered, (await alice.SendTextToAsync(address, "ты тут?")).State);
+
+        await phone.SuspendAsync();
+        Assert.Equal(MessageState.Failed, (await alice.SendTextToAsync(address, "а теперь?")).State);
+
+        await phone.ResumeAsync();
+        Assert.Equal(address.Port, phone.ListenPort);
+
+        var back = await alice.SendTextToAsync(address, "с возвращением");
+        Assert.Equal(MessageState.Delivered, back.State);
+        Assert.Equal(phone.LocalId, back.Peer);
+
+        var aliceHeard = NextMessage(alice);
+        await phone.SendTextToAsync(Loopback(alice.ListenPort), "спасибо");
+        Assert.Equal("спасибо", (await aliceHeard.WaitAsync(Patience)).Text);
+    }
+
+    /// <summary>
+    /// Прежний порт заняли, пока нас не было. Возвращаемся на другом, а не падаем.
+    /// </summary>
+    [Fact]
+    public async Task A_port_taken_meanwhile_does_not_prevent_the_return()
+    {
+        await using var alice = new ChatEngine { LocalDisplayName = "Алиса" };
+        await using var phone = new ChatEngine { LocalDisplayName = "Телефон" };
+
+        await alice.StartAsync();
+        await phone.StartAsync();
+
+        var before = phone.ListenPort;
+        await phone.SuspendAsync();
+
+        using var squatter = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        squatter.Bind(new IPEndPoint(IPAddress.Any, before));
+        squatter.Listen(1);
+
+        await phone.ResumeAsync();
+        Assert.NotEqual(before, phone.ListenPort);
+
+        var sent = await alice.SendTextToAsync(Loopback(phone.ListenPort), "нашёл");
+        Assert.Equal(MessageState.Delivered, sent.State);
+    }
+
+    /// <summary>
+    /// Вернуться можно раньше, чем закончен уход, а система присылает уведомления парами.
+    /// Решает последнее слово.
+    /// </summary>
+    [Fact]
+    public async Task Leaving_and_returning_may_overlap_and_repeat()
+    {
+        await using var alice = new ChatEngine { LocalDisplayName = "Алиса" };
+        await using var phone = new ChatEngine { LocalDisplayName = "Телефон" };
+
+        // До запуска уходить неоткуда.
+        await phone.SuspendAsync();
+        await phone.ResumeAsync();
+
+        await alice.StartAsync();
+        await phone.StartAsync();
+
+        await Task.WhenAll(phone.SuspendAsync(), phone.ResumeAsync()).WaitAsync(Patience);
+        await phone.ResumeAsync();
+
+        Assert.Equal(
+            MessageState.Delivered,
+            (await alice.SendTextToAsync(Loopback(phone.ListenPort), "раз")).State);
+
+        await Task.WhenAll(phone.SuspendAsync(), phone.SuspendAsync()).WaitAsync(Patience);
+        await phone.ResumeAsync();
+
+        Assert.Equal(
+            MessageState.Delivered,
+            (await alice.SendTextToAsync(Loopback(phone.ListenPort), "два")).State);
+    }
+
     private static IPEndPoint Loopback(int port) => new(IPAddress.Loopback, port);
 
     private static Task<ChatMessage> NextMessage(ChatEngine engine)

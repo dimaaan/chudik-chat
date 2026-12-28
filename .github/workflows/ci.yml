@@ -20,7 +20,7 @@ defaults:
   run:
     shell: pwsh
 
-# Цепочка: тесты → версия → три сборки параллельно → релиз.
+# Цепочка: тесты → версия → четыре сборки параллельно → релиз.
 # Сборки не создают релиз сами, а передают готовые файлы артефактами прогона:
 # иначе задания гонялись бы за один и тот же тег.
 jobs:
@@ -41,7 +41,7 @@ jobs:
           restore-keys: nuget-${{ runner.os }}-
 
       # Прогон идёт по csproj, а НЕ по ChudikChat.slnx. Решение включает
-      # ChudikChat.App, и сборка решения потребовала бы воркло́ды android
+      # ChudikChat.App, и сборка решения потребовала бы воркло́ды android, ios
       # и maccatalyst — несколько минут установки ради нуля покрытия.
       # Тестовый проект ссылается только на ChudikChat.Core, а тот — чистый BCL.
       #
@@ -77,7 +77,7 @@ jobs:
       - uses: actions/checkout@v7
 
       # Версия = ApplicationDisplayVersion из csproj + номер запуска. Отдельным
-      # заданием, потому что её спрашивают трое: обе сборки и создание релиза.
+      # заданием, потому что её спрашивают все: и сборки, и создание релиза.
       #
       # ВНИМАНИЕ: github.run_number привязан к этому файлу. Если ci.yml удалить
       # и создать заново, нумерация начнётся с единицы: версия пойдёт назад,
@@ -113,8 +113,8 @@ jobs:
           restore-keys: nuget-${{ runner.os }}-
 
       # Восстановление проходит по всем целевым платформам проекта, даже когда
-      # собирается одна, поэтому на Windows нужны и android, и maccatalyst.
-      # Команда разбирается сама — перечислять их руками не надо.
+      # собирается одна, поэтому на Windows нужны и android, и ios,
+      # и maccatalyst. Команда разбирается сама — перечислять их руками не надо.
       - name: Воркло́ды MAUI
         run: dotnet workload restore src/ChudikChat.App/ChudikChat.App.csproj
 
@@ -160,7 +160,7 @@ jobs:
 
       # На Linux у проекта остаётся единственная цель net11.0-android — так
       # устроены условия в ChudikChat.App.csproj. Поэтому здесь ставится только
-      # воркло́д android, без maccatalyst, за который платят задания
+      # воркло́д android, без ios и maccatalyst, за которые платят задания
       # на Windows и macOS.
       #
       # Android SDK и JDK берутся готовыми из образа runner'а: там есть платформа
@@ -212,9 +212,9 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
 
-      # На macOS у проекта две цели: условие в csproj отсекает только windows,
-      # поэтому остаются android и maccatalyst и ставятся оба воркло́да.
-      # Лишнего android здесь не избежать — восстановление идёт по всем целям.
+      # На macOS у проекта три цели: условие в csproj отсекает только windows,
+      # поэтому остаются android, ios и maccatalyst и ставятся все три воркло́да.
+      # Лишних здесь не избежать — восстановление идёт по всем целям.
       - name: Воркло́ды MAUI
         run: dotnet workload restore src/ChudikChat.App/ChudikChat.App.csproj
 
@@ -223,8 +223,9 @@ jobs:
       # и это именно ошибка. Сейчас воркло́д просит 27.2, а по умолчанию
       # на runner'е стоит 27.1: без закрепления сборка упала бы. Да и умолчание
       # образа за год уже менялось трижды. Обновится воркло́д — поменять и здесь,
-      # а заодно проверить, есть ли такой Xcode в образе из runs-on: в 2.1 воркло́д
-      # ушёл на 27.0, а на macos-latest его не оказалось вовсе.
+      # и в задании ios, а заодно проверить, есть ли такой Xcode в образе
+      # из runs-on: в 2.1 воркло́д ушёл на 27.0, а на macos-latest его
+      # не оказалось вовсе.
       #
       # DEVELOPER_DIR, а не xcode-select: тот требует sudo и меняет состояние
       # машины, а переменная действует ровно на этот шаг. Если названной версии
@@ -252,9 +253,53 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  # Образ, воркло́ды и закрепление Xcode — как в задании macos и по тем же
+  # причинам: воркло́ды ios и maccatalyst просят один и тот же Xcode.
+  ios:
+    name: Пакет iPhone
+    needs: version
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Воркло́ды MAUI
+        run: dotnet workload restore src/ChudikChat.App/ChudikChat.App.csproj
+
+      - name: Сборка пакета
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+        run: |
+          if (-not (Test-Path $env:DEVELOPER_DIR)) {
+            Write-Host "::warning::нет $env:DEVELOPER_DIR, берём Xcode по умолчанию"
+            Remove-Item Env:DEVELOPER_DIR
+          }
+
+          & ./build/publish-ios.ps1 `
+            -Version '${{ needs.version.outputs.version }}' `
+            -VersionCode ${{ github.run_number }}
+
+      - name: Выгрузить пакет
+        uses: actions/upload-artifact@v7
+        with:
+          name: ipa
+          path: artifacts/*.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   release:
     name: Релиз
-    needs: [version, windows, android, macos]
+    needs: [version, windows, android, macos, ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -282,8 +327,9 @@ jobs:
           $msi = "artifacts/Chudik-$v-x64.msi"
           $apk = "artifacts/Chudik-$v-arm64.apk"
           $dmg = "artifacts/Chudik-$v-arm64.dmg"
+          $ipa = "artifacts/Chudik-$v-arm64.ipa"
 
-          foreach ($file in @($msi, $apk, $dmg)) {
+          foreach ($file in @($msi, $apk, $dmg, $ipa)) {
             if (-not (Test-Path $file)) { throw "нет файла $file" }
           }
 
@@ -301,8 +347,8 @@ jobs:
           if (-not $changes) { $changes = 'Сам Чудик не изменился.' }
 
           $notes = @"
-          Чудик $v — сборки для Windows, Android и macOS. Устройства должны
-          быть в одной домашней сети.
+          Чудик $v — сборки для Windows, Android, macOS и iPhone. Устройства
+          должны быть в одной домашней сети.
 
           ## Что нового
 
@@ -350,10 +396,37 @@ jobs:
           На macOS 15 и новее система отдельно спросит доступ к локальной
           сети — без него Чудик никого не найдёт.
 
+          ## iPhone, iOS 15 и новее
+
+          С самого телефона ``Chudik-$v-arm64.ipa`` не поставить: iPhone
+          запускает только подписанное, а пакет не подписан. Нужен компьютер
+          с Windows или macOS и бесплатная программа
+          [Sideloadly](https://sideloadly.io): она подпишет Чудика вашим
+          Apple ID. Хватит и бесплатного, но вводить его придётся в стороннюю
+          программу, поэтому лучше завести для этого отдельный.
+
+          1. Подключить iPhone к компьютеру кабелем, открыть скачанный файл
+             в Sideloadly, ввести Apple ID и запустить установку.
+          2. На iPhone: «Настройки» → «Основные» → «VPN и управление
+             устройством» → этот Apple ID → «Доверять».
+          3. На iOS 16 и новее ещё включить «Настройки» → «Конфиденциальность
+             и безопасность» → «Режим разработчика». Телефон перезагрузится.
+          4. Открыть Чудика и разрешить ему доступ к локальной сети — без него
+             он никого не найдёт.
+
+          **Подпись бесплатного Apple ID действует 7 дней.** Потом Чудик
+          перестанет открываться, и пакет нужно поставить ещё раз. Sideloadly
+          умеет делать это сама, в фоне.
+
+          На iPhone Чудик в сети, пока открыт. Если его свернуть или
+          заблокировать телефон, через полминуты он отключится и передача
+          оборвётся: работать в фоне iOS не даёт. Принятое лежит в «Файлах»:
+          «На iPhone» → «Чудик» — и удаляется вместе с приложением.
+
           Собрано из $env:GITHUB_SHA
           "@
 
-          gh release create "v$v" $msi $apk $dmg --title "Чудик $v" --notes $notes
+          gh release create "v$v" $msi $apk $dmg $ipa --title "Чудик $v" --notes $notes
           if ($LASTEXITCODE -ne 0) { throw "не удалось создать релиз (код $LASTEXITCODE)" }
 
       # Каждый коммит в main — релиз на сотню мегабайт. Без чистки страница

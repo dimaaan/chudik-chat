@@ -45,7 +45,7 @@ public sealed record DiscoveryDatagram
     public string? AvatarTag { get; init; }
 
     /// <summary>
-    /// Операционная система: "windows", "macos" или "android". Около двадцати байт.
+    /// Операционная система: "windows", "macos", "android" или "ios". Около двадцати байт.
     /// null — сборка старая или платформа нам незнакома.
     /// </summary>
     /// <remarks>

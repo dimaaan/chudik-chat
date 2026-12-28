@@ -13,6 +13,13 @@ public static class PlatformEnvironment
     /// Имя устройства. На Android <see cref="Environment.MachineName"/> возвращает
     /// «localhost», поэтому имя берётся из системных настроек.
     /// </summary>
+    /// <remarks>
+    /// iPhone имя из настроек не отдаёт: с iOS 16 каждый зовётся просто «iPhone», а настоящее
+    /// Apple открывает приложениям по отдельному разрешению. Два тёзки в одном списке — не только
+    /// неудобство: по имени и системе к вернувшемуся собеседнику возвращается его переписка,
+    /// и она досталась бы чужому телефону. Поэтому к имени приписан хвост идентификатора —
+    /// он один и тот же, пока Чудика не удалят. А назвался человек сам — помним его имя.
+    /// </remarks>
     public static string DeviceName()
     {
 #if ANDROID
@@ -24,10 +31,37 @@ public static class PlatformEnvironment
               ?? Android.Provider.Settings.Secure.GetString(resolver, "bluetooth_name");
 
         return string.IsNullOrWhiteSpace(name) ? Android.OS.Build.Model ?? "Android" : name;
+#elif IOS
+        var chosen = Preferences.Default.Get(NameKey, string.Empty);
+        if (chosen.Length > 0)
+            return chosen;
+
+        var device = UIKit.UIDevice.CurrentDevice;
+        if (device.Name != device.Model || device.IdentifierForVendor is not { } id)
+            return device.Name;
+
+        return $"{device.Name} {id.AsString()[^4..]}";
 #else
         return Environment.MachineName;
 #endif
     }
+
+    /// <summary>
+    /// Запоминает имя, которым человек назвался сам. Нужно только iPhone: на остальных
+    /// платформах при следующем запуске имя снова подскажет система.
+    /// </summary>
+    public static void RememberName(string name)
+    {
+#if IOS
+        Preferences.Default.Set(NameKey, name);
+#else
+        _ = name;
+#endif
+    }
+
+#if IOS
+    private const string NameKey = "name";
+#endif
 
     /// <summary>
     /// Куда складывать принятое.
@@ -44,6 +78,10 @@ public static class PlatformEnvironment
     ///
     /// На Mac Catalyst домашнюю папку приходится добывать отдельно: подробности
     /// в <c>HomeOutsideContainer</c>.
+    ///
+    /// На iPhone общих «Загрузок» нет. Есть папка документов самого приложения, и в «Файлах»
+    /// её видно как «На iPhone» → «Чудик»: за это отвечают два ключа в конце Info.plist.
+    /// Вместе с приложением исчезает и она.
     /// </remarks>
     public static string DownloadRoot()
     {
@@ -52,9 +90,28 @@ public static class PlatformEnvironment
 #elif MACCATALYST
         var profile = HomeOutsideContainer() ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return Path.Combine(profile, "Downloads", "ChudikChat");
+#elif IOS
+        return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
 #else
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return Path.Combine(profile, "Downloads", "ChudikChat");
+#endif
+    }
+
+    /// <summary>
+    /// Папка для принятого словами: так её называет вопрос «Сохранить в …?».
+    /// </summary>
+    /// <remarks>
+    /// Везде это сам путь, по нему папку и находят. На iPhone путь ничего не скажет —
+    /// /var/mobile/Containers/… с длинным номером, — и вместо него дорога через «Файлы».
+    /// </remarks>
+    public static string DescribeRoot(string root)
+    {
+#if IOS
+        _ = root;
+        return "«Файлы» → «На iPhone» → «Чудик»";
+#else
+        return root;
 #endif
     }
 
@@ -192,9 +249,12 @@ public static class PlatformEnvironment
     private static extern uint getuid();
 #endif
 
-    /// <summary>Можно ли отправлять папки. На Android — нет: обход дерева там требует SAF.</summary>
+    /// <summary>
+    /// Можно ли отправлять папки. На Android — нет: обход дерева там требует SAF. На iPhone
+    /// тоже нет: папка из «Файлов» лежит вне песочницы, и просто по пути её не прочесть.
+    /// </summary>
     public static bool CanSendFolders =>
-#if ANDROID
+#if ANDROID || IOS
         false;
 #else
         true;

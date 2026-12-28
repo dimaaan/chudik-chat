@@ -64,7 +64,7 @@ public sealed record IdentifyFrame : WireFrame
     public string? AvatarTag { get; init; }
 
     /// <summary>
-    /// Операционная система звонящего: "windows", "macos" или "android".
+    /// Операционная система звонящего: "windows", "macos", "android" или "ios".
     /// null — собеседник старой сборки или платформа, которой мы не знаем.
     /// </summary>
     /// <remarks>

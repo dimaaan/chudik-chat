@@ -90,12 +90,17 @@ public partial class MainViewModel : ObservableObject
         await _session.StartAsync();
 
         MyName = Engine.LocalDisplayName;
-        Status = $"слушаю порт {Engine.ListenPort}";
+        ShowPort();
 
         // Намеренно без await: картинка не должна задерживать появление окна.
         // Соседи узнают о ней со следующего объявления, то есть через несколько секунд.
         _ = LoadMyAvatarAsync();
     }
+
+    /// <summary>
+    /// Порт в строке состояния: его вводят на другом устройстве в «Подключиться по адресу».
+    /// </summary>
+    public void ShowPort() => Status = $"слушаю порт {Engine.ListenPort}";
 
     /// <summary>
     /// Забирает картинку учётной записи и отдаёт её движку.
@@ -239,6 +244,8 @@ public partial class MainViewModel : ObservableObject
             WatchRate(transfer);
         else if (_running.Remove(transfer) && _running.Count == 0)
             _rateTimer?.Stop();
+
+        ScreenAwake.Follow(transfer);
     }
 
     /// <summary>
@@ -313,7 +320,7 @@ public partial class MainViewModel : ObservableObject
 
         var accepted = await ConfirmAsync(
             "Входящая передача",
-            $"{offer.PeerName} предлагает {what}.\n\nСохранить в {Engine.DownloadRoot}?",
+            $"{offer.PeerName} предлагает {what}.\n\nСохранить в {PlatformEnvironment.DescribeRoot(Engine.DownloadRoot)}?",
             "Принять",
             "Отклонить").ConfigureAwait(false);
 
@@ -391,6 +398,9 @@ public partial class MainViewModel : ObservableObject
         if (peer is null || !peer.IsOnline)
             return;
 
+#if IOS
+        await PickOnPhoneAsync(peer);
+#else
         IEnumerable<FileResult>? picked;
         try
         {
@@ -407,7 +417,27 @@ public partial class MainViewModel : ObservableObject
 
         foreach (var file in picked)
             _ = SendPathAsync(peer, file.FullPath, isFolder: false);
+#endif
     }
+
+#if IOS
+    /// <summary>
+    /// То же на iPhone. Выбранное там — не пути на диске, а готовые источники, как в «Поделиться»
+    /// на Android, и уходит оно той же дорогой.
+    /// </summary>
+    private async Task PickOnPhoneAsync(PeerViewModel peer)
+    {
+        try
+        {
+            foreach (var source in await Platforms.iOS.PhonePicker.PickAsync())
+                _ = SendSharedAsync(peer, source);
+        }
+        catch (Exception e)
+        {
+            Status = $"выбор файлов не удался: {e.Message}";
+        }
+    }
+#endif
 
     [RelayCommand]
     private async Task PickFolderAsync()
@@ -439,11 +469,8 @@ public partial class MainViewModel : ObservableObject
     /// </remarks>
     public async Task SendPathAsync(PeerViewModel peer, string path, bool isFolder)
     {
-        if (!peer.IsOnline)
-        {
-            OnUi(() => Status = $"{peer.DisplayName} не в сети — отправить нечем");
+        if (IsGone(peer))
             return;
-        }
 
         try
         {
@@ -456,6 +483,16 @@ public partial class MainViewModel : ObservableObject
         {
             OnUi(() => Status = $"не удалось отправить {Path.GetFileName(path)}: {e.Message}");
         }
+    }
+
+    /// <summary>Собеседник ушёл, и отправлять некому. Говорит об этом сам.</summary>
+    private bool IsGone(PeerViewModel peer)
+    {
+        if (peer.IsOnline)
+            return false;
+
+        OnUi(() => Status = $"{peer.DisplayName} не в сети — отправить нечем");
+        return true;
     }
 
     /// <summary>
@@ -525,6 +562,10 @@ public partial class MainViewModel : ObservableObject
 
     private async Task SendSharedAsync(PeerViewModel peer, ITransferSource source)
     {
+        // Пока на iPhone выбирали снимки, собеседник мог уйти.
+        if (IsGone(peer))
+            return;
+
         try
         {
             await Engine.SendAsync(peer.Id, source).ConfigureAwait(false);
@@ -600,6 +641,7 @@ public partial class MainViewModel : ObservableObject
 
         Engine.LocalDisplayName = answer.Trim();
         MyName = Engine.LocalDisplayName;
+        PlatformEnvironment.RememberName(MyName);
     }
 
     [RelayCommand]
@@ -645,6 +687,9 @@ public partial class MainViewModel : ObservableObject
     /// Android 13 и новее показывает своё «Скопировано» сам, и строка состояния его
     /// дублирует. Убирать её из-за этого не за что: на Windows и macOS система не
     /// показывает ничего, а без отклика непонятно, сработало ли.
+    ///
+    /// На iPhone система тоже молчит, а строки состояния при открытой переписке не видно:
+    /// раскладка там всегда узкая. Поэтому там своё всплывающее «Скопировано».
     /// </remarks>
     [RelayCommand]
     private async Task CopyTextAsync(MessageViewModel? message)
@@ -656,6 +701,9 @@ public partial class MainViewModel : ObservableObject
         {
             await Clipboard.Default.SetTextAsync(message.Text);
             Status = "скопировал в буфер обмена";
+#if IOS
+            await CommunityToolkit.Maui.Alerts.Toast.Make("Скопировано").Show();
+#endif
         }
         catch (Exception e)
         {

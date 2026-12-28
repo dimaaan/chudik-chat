@@ -294,6 +294,16 @@
                                 HorizontalTextAlignment="Center"
                                 Text="Откройте «Чудик» на другом устройстве в той же сети"
                                 TextColor="{AppThemeBinding Light=#9AA1AC, Dark=#6B7280}" />
+                            <!--
+                                На iPhone список пуст и тогда, когда Чудику не разрешили локальную
+                                сеть. Спрашивает iOS один раз, а о запрете потом не напоминает.
+                            -->
+                            <Label
+                                FontSize="12"
+                                HorizontalTextAlignment="Center"
+                                IsVisible="{OnPlatform Default=False, iOS=True, MacCatalyst=False}"
+                                Text="Если он там открыт, проверьте, разрешена ли «Чудику» локальная сеть: Настройки → Конфиденциальность и безопасность → Локальная сеть"
+                                TextColor="{AppThemeBinding Light=#9AA1AC, Dark=#6B7280}" />
                         </VerticalStackLayout>
                     </CollectionView.EmptyView>
 
@@ -489,7 +499,7 @@
                                         Margin="10,0,0,0"
                                         VerticalOptions="Center"
                                         Aspect="None"
-                                        IsVisible="{Binding IsMacOs}"
+                                        IsVisible="{Binding IsApple}"
                                         Fill="{AppThemeBinding Light=#1B1D21, Dark=#F2F4F7}"
                                         Data="F1 M8.13,4.8 C7.47,4.13 6.73,3.8 5.8,3.8 C3.6,3.8 1.8,5.67 1.8,8.4 C1.8,11.27 3.8,15 5.8,15 C6.67,15 7.07,14.4 8.07,14.4 C9.07,14.4 9.4,15 10.33,15 C12.33,15 14.2,11.67 14.2,9.6 A1.867,1.867 0 0 1 14.2,6 C14,4.67 12.4,3.8 10.33,3.8 C9.4,3.8 8.73,4.13 8.13,4.8 Z M8.47,4.53 C10.33,4.27 11.47,2.67 11.27,1 C9.67,1.27 8.47,2.8 8.47,4.53 Z" />
 
@@ -603,8 +613,8 @@
                                         Правый клик на Windows и macOS. На Android эта разметка
                                         просто ничего не делает: MenuFlyoutHandler там не
                                         зарегистрирован, а MapContextFlyout — пустой метод.
-                                        Поэтому ветка под платформу ей не нужна, нужен другой
-                                        жест — он ниже.
+                                        Пустой он и на iPhone. Поэтому ветка под платформу ей
+                                        не нужна, нужен другой жест — он ниже.
                                     -->
                                     <FlyoutBase.ContextFlyout>
                                         <MenuFlyout>
@@ -617,7 +627,8 @@
 
                                     <Border.Behaviors>
                                         <!--
-                                            Долгое нажатие вместо правого клика на Android.
+                                            Долгое нажатие вместо правого клика на телефоне:
+                                            на Android и iPhone.
 
                                             На настольных системах выключено. На Windows это
                                             поведение помечает PointerPressed обработанным
@@ -637,7 +648,7 @@
                                             отменяется само.
                                         -->
                                         <toolkit:TouchBehavior
-                                            IsEnabled="{OnPlatform Default=False, Android=True}"
+                                            IsEnabled="{OnPlatform Default=False, Android=True, iOS=True, MacCatalyst=False}"
                                             ShouldMakeChildrenInputTransparent="False"
                                             LongPressCompleted="OnMessageLongPressed" />
                                     </Border.Behaviors>
@@ -674,7 +685,7 @@
                                                     в буфер лёг бы тот же самый текст.
                                                 -->
                                                 <toolkit:TouchBehavior
-                                                    IsEnabled="{OnPlatform Default=False, Android=True}"
+                                                    IsEnabled="{OnPlatform Default=False, Android=True, iOS=True, MacCatalyst=False}"
                                                     LongPressCompleted="OnMessageLongPressed" />
                                             </Label.Behaviors>
 

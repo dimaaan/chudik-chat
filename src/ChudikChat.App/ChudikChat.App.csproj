@@ -2,7 +2,7 @@
 
 	<PropertyGroup>
 		<TargetFrameworks>net11.0-android</TargetFrameworks>
-		<TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net11.0-maccatalyst</TargetFrameworks>
+		<TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net11.0-ios;net11.0-maccatalyst</TargetFrameworks>
 		<TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net11.0-windows10.0.19041.0</TargetFrameworks>
 
 		<OutputType>Exe</OutputType>
@@ -57,6 +57,8 @@
 			Сборка у нас только под Apple Silicon, а до macOS 14 обновляется любой такой Мак.
 		-->
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">17.0</SupportedOSPlatformVersion>
+		<!-- iOS 15 — минимум, с которым идёт шаблон MAUI 11. -->
+		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
 		<!-- Android 8: ниже нет каналов уведомлений, без которых служба переднего плана не живёт. -->
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">26.0</SupportedOSPlatformVersion>
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.19041.0</SupportedOSPlatformVersion>
@@ -125,6 +127,23 @@
 			бандл, который уедет в .dmg.
 		-->
 		<CreatePackage>false</CreatePackage>
+	</PropertyGroup>
+
+	<!--
+		Упаковка под iPhone. Здесь, а не флагами -p:, по той же причине, что и у Android.
+
+		Только Release. В Debug архитектуру выбирает SDK, и это симулятор, а на свой iPhone
+		отладочная сборка встаёт только подписанной.
+	-->
+	<PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios' and '$(Configuration)' == 'Release'">
+		<RuntimeIdentifier>ios-arm64</RuntimeIdentifier>
+
+		<!--
+			Без подписи: сертификата Apple у проекта нет, а по умолчанию SDK ищет его
+			в связке ключей и, не найдя, останавливает сборку. Подписывает пакет тот,
+			кто ставит его себе, своим Apple ID — см. build/publish-ios.ps1.
+		-->
+		<EnableCodeSigning>false</EnableCodeSigning>
 	</PropertyGroup>
 
 	<ItemGroup>

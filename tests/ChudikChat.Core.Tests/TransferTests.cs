@@ -309,6 +309,92 @@ public sealed class TransferTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// iPhone свернули посреди передачи. Обе стороны узнают почему, и ни та ни другая
+    /// не видит «отменено»: никто ничего не отменял.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Leaving_the_screen_breaks_a_transfer_and_says_why(bool senderLeaves)
+    {
+        Directory.CreateDirectory(Downloads);
+
+        await using var alice = new ChatEngine { LocalDisplayName = "Алиса" };
+        await using var bob = new ChatEngine { LocalDisplayName = "Боб" };
+
+        bob.TransferDecider = (_, _) => Task.FromResult(TransferDecision.Accept(Downloads));
+
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var received = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bob.TransferChanged += p =>
+        {
+            if (p.State == TransferState.Running && p.TransferredBytes > 0)
+                running.TrySetResult();
+            else if (p.State is not (TransferState.Offered or TransferState.Running))
+                received.TrySetResult(p);
+        };
+
+        await StartAndIntroduceAsync(alice, bob);
+
+        var source = new ThrottledSource("медленный.bin", 16 * 1024 * 1024, TimeSpan.FromMilliseconds(40));
+        var send = alice.SendAsync(bob.LocalId, source, TestToken);
+        await running.Task.WaitAsync(Patience);
+
+        await (senderLeaves ? alice : bob).SuspendAsync().WaitAsync(Patience);
+
+        var sent = await send.WaitAsync(Patience);
+        var got = await received.Task.WaitAsync(Patience);
+
+        Assert.Equal(TransferState.Failed, sent.State);
+        Assert.Equal(TransferState.Failed, got.State);
+
+        // Свернувшийся знает причину сам. Отправителю её присылает получатель,
+        // а получателю об уходе отправителя говорит закрытое соединение.
+        Assert.Contains("Чудик свёрнут", sent.Error);
+        if (!senderLeaves)
+            Assert.Equal("Чудик свёрнут", got.Error);
+
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(Downloads, "Алиса")));
+    }
+
+    /// <summary>
+    /// Свернули с вопросом «Принять?» на экране, вернулись и приняли. Предложение за это время
+    /// не пропадает: отправитель всё ещё ждёт.
+    /// </summary>
+    [Fact]
+    public async Task An_unanswered_offer_survives_leaving_the_screen()
+    {
+        Directory.CreateDirectory(Downloads);
+
+        await using var alice = new ChatEngine { LocalDisplayName = "Алиса" };
+        await using var phone = new ChatEngine { LocalDisplayName = "Телефон" };
+
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource<TransferDecision>(TaskCreationOptions.RunContinuationsAsynchronously);
+        phone.TransferDecider = (_, _) =>
+        {
+            asked.TrySetResult();
+            return answer.Task;
+        };
+
+        await StartAndIntroduceAsync(alice, phone);
+
+        var source = Path.Combine(_sandbox, "фото.jpg");
+        var content = RandomNumberGenerator.GetBytes(64 * 1024);
+        await File.WriteAllBytesAsync(source, content, TestToken);
+
+        var send = alice.SendFileAsync(phone.LocalId, source, TestToken);
+        await asked.Task.WaitAsync(Patience);
+
+        await phone.SuspendAsync().WaitAsync(Patience);
+        await phone.ResumeAsync().WaitAsync(Patience);
+        answer.SetResult(TransferDecision.Accept(Downloads));
+
+        Assert.Equal(TransferState.Completed, (await send.WaitAsync(Patience)).State);
+        Assert.Equal(content, await File.ReadAllBytesAsync(Path.Combine(Downloads, "Алиса", "фото.jpg"), TestToken));
+    }
+
     /// <summary>Как пропал отправитель, чьё предложение ждало решения.</summary>
     public enum Departure
     {

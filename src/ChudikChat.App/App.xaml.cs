@@ -39,14 +39,20 @@ public partial class App : Application
 			Title = "Чудик",
 		};
 
+#if IOS
+		// На iPhone закрытое окно — ещё не конец работы, и движок оно не гасит.
+		_services.GetRequiredService<Platforms.iOS.OffScreen>().Watch(window);
+#else
 		// Штатный выход рассылает прощание, чтобы нас убрали из списков сразу,
 		// не дожидаясь истечения таймаута. На Windows сюда ведёт не крестик —
 		// он только прячет окно в трей, — а «Завершить» в меню значка.
 		window.Destroying += OnWindowDestroying;
+#endif
 
 		return window;
 	}
 
+#if !IOS
 	private async void OnWindowDestroying(object? sender, EventArgs e)
 	{
 		try
@@ -58,4 +64,5 @@ public partial class App : Application
 			// Закрытие приложения не должно падать из-за неудавшегося прощания.
 		}
 	}
+#endif
 }

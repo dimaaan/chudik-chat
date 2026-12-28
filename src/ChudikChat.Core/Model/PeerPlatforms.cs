@@ -11,6 +11,9 @@ public enum PeerPlatform
     MacOs,
 
     Android,
+
+    /// <summary>iPhone.</summary>
+    Ios,
 }
 
 /// <summary>
@@ -19,14 +22,16 @@ public enum PeerPlatform
 /// <remarks>
 /// Та же роль, что у <see cref="DeviceNames"/> для имени и у <see cref="Avatars"/> для
 /// картинки: своё значение добыть, чужое обезвредить. Обезвреживание здесь дешёвое —
-/// значение никогда не показывается как текст, оно лишь выбирает одну из трёх картинок,
-/// поэтому всё незнакомое просто становится <see cref="PeerPlatform.Unknown"/>.
+/// значение никогда не показывается как текст, оно лишь выбирает одну из трёх картинок
+/// (у iPhone и Мака она общая), поэтому всё незнакомое просто становится
+/// <see cref="PeerPlatform.Unknown"/>.
 /// </remarks>
 public static class PeerPlatforms
 {
     private const string WindowsWire = "windows";
     private const string MacOsWire = "macos";
     private const string AndroidWire = "android";
+    private const string IosWire = "ios";
 
     /// <summary>
     /// Платформа этой машины. Считается один раз: за время работы она не меняется.
@@ -44,6 +49,7 @@ public static class PeerPlatforms
         PeerPlatform.Windows => WindowsWire,
         PeerPlatform.MacOs => MacOsWire,
         PeerPlatform.Android => AndroidWire,
+        PeerPlatform.Ios => IosWire,
         _ => null,
     };
 
@@ -65,6 +71,9 @@ public static class PeerPlatforms
         if (string.Equals(raw, AndroidWire, StringComparison.OrdinalIgnoreCase))
             return PeerPlatform.Android;
 
+        if (string.Equals(raw, IosWire, StringComparison.OrdinalIgnoreCase))
+            return PeerPlatform.Ios;
+
         return PeerPlatform.Unknown;
     }
 
@@ -75,8 +84,8 @@ public static class PeerPlatforms
     /// Под Mac Catalyst <c>IsMacOS()</c> возвращает false, а <c>IsIOS()</c> — true:
     /// Catalyst для среды исполнения отдельная платформа, а не macOS. Проверяй мы одну
     /// <c>IsMacOS()</c> — собранное приложение объявляло бы себя «неизвестным», хотя
-    /// консольный стенд на той же машине отвечал бы правильно. <c>IsIOS()</c> не
-    /// проверяем вовсе: на Catalyst он истинен и увёл бы в ветку, которой у нас нет.
+    /// консольный стенд на той же машине отвечал бы правильно. А <c>IsIOS()</c> стоит
+    /// строго после <c>IsMacCatalyst()</c>: иначе Мак объявлял бы себя айфоном.
     ///
     /// Android идёт первым по той же причине: это отдельная платформа, и проверять её
     /// после чего бы то ни было — приглашение к ошибке.
@@ -91,6 +100,9 @@ public static class PeerPlatforms
 
         if (OperatingSystem.IsMacCatalyst() || OperatingSystem.IsMacOS())
             return PeerPlatform.MacOs;
+
+        if (OperatingSystem.IsIOS())
+            return PeerPlatform.Ios;
 
         return PeerPlatform.Unknown;
     }

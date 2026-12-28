@@ -2,6 +2,10 @@
 using Android.Content;
 using Android.Provider;
 using ChudikChat.App.Platforms.Android;
+#elif IOS
+using Foundation;
+using QuickLook;
+using UIKit;
 #endif
 
 namespace ChudikChat.App.Services;
@@ -21,6 +25,10 @@ namespace ChudikChat.App.Services;
 /// Принятая папка (их присылают с компьютеров) показывается в «Файлах», а файлы, которые
 /// напрямую не открыть, — папкой собеседника там же; подробности в <c>ShownInFolder</c>.
 ///
+/// На iPhone файл открывает системный просмотр поверх Чудика. Другому приложению файл сразу
+/// не отдать, а из просмотра его можно и отправить дальше, и сохранить в «Фото». Папка
+/// показывается в «Файлах».
+///
 /// <c>file://</c> на Android не годится ни для того, ни для другого: с Android 7 такой
 /// адрес в интенте — это FileUriExposedException. Кнопка так и молчала: ошибка уходила
 /// в строку состояния, а её в узкой раскладке с открытой перепиской не видно.
@@ -37,6 +45,8 @@ public static class ReceivedLauncher
         // Через запятую и в кавычках: так /select понимает пути с пробелами и запятыми.
         System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{received}\"")?.Dispose();
         return Task.CompletedTask;
+#elif IOS
+        return ShowAsync(received);
 #else
         return Launcher.Default.OpenAsync(new Uri($"file://{Path.GetDirectoryName(received)}"));
 #endif
@@ -172,6 +182,48 @@ public static class ReceivedLauncher
 
         intent.AddFlags(ActivityFlags.NewTask);
         global::Android.App.Application.Context.StartActivity(intent);
+    }
+#endif
+
+#if IOS
+    /// <remarks>
+    /// Принятый файл могли уже удалить или переложить в «Файлах» — тогда показываем там
+    /// папку собеседника.
+    /// </remarks>
+    private static Task ShowAsync(string received)
+    {
+        if (!File.Exists(received))
+            return ShowFolderAsync(Directory.Exists(received) ? received : Path.GetDirectoryName(received)!);
+
+        var screen = Microsoft.Maui.ApplicationModel.Platform.GetCurrentUIViewController()
+            ?? throw new InvalidOperationException("нет экрана, на котором показать файл");
+
+        var preview = new QLPreviewController { DataSource = new SingleFile(received) };
+        return screen.PresentViewControllerAsync(preview, animated: true);
+    }
+
+    /// <summary>
+    /// Открывает папку Чудика в «Файлах».
+    /// </summary>
+    /// <remarks>
+    /// Схема shareddocuments принадлежит «Файлам», и Apple её не описывает. Другого способа
+    /// показать свою папку у приложения нет, а пропадёт схема — будет ошибка, а не молчание.
+    /// </remarks>
+    private static async Task ShowFolderAsync(string folder)
+    {
+        var address = NSUrl.CreateFileUrl(folder, isDir: true).AbsoluteString;
+        var url = new NSUrl(address!.Replace("file://", "shareddocuments://", StringComparison.Ordinal));
+
+        if (!await UIApplication.SharedApplication.OpenUrlAsync(url, new UIApplicationOpenUrlOptions()))
+            throw new InvalidOperationException("«Файлы» не открылись");
+    }
+
+    private sealed class SingleFile(string path) : QLPreviewControllerDataSource
+    {
+        public override nint PreviewItemCount(QLPreviewController controller) => 1;
+
+        public override IQLPreviewItem GetPreviewItem(QLPreviewController controller, nint index) =>
+            NSUrl.FromFilename(path);
     }
 #endif
 }

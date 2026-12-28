@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+
+	<!-- Только iPhone. На iPad Чудик тоже встанет, но в окне размером с телефон. -->
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>1</integer>
+	</array>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>XSAppIconAssets</key>
+	<string>Assets.xcassets/appicon.appiconset</string>
+
+	<!--
+		Без этого системные экраны внутри Чудика — выбор фото, просмотр принятого —
+		были бы на английском: iOS берёт язык из тех, что приложение объявило.
+	-->
+	<key>CFBundleDevelopmentRegion</key>
+	<string>ru</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>ru</string>
+	</array>
+
+	<!-- Окно живёт в сцене UIKit, и сцена одна; почему — в Platforms/MacCatalyst/Info.plist. -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>__MAUI_DEFAULT_SCENE_CONFIGURATION__</string>
+					<key>UISceneDelegateClassName</key>
+					<string>SceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+
+	<!--
+		iOS спрашивает разрешение на локальную сеть при первой же отправке в неё.
+		NSBonjourServices не нужен: Bonjour Чудик не пользуется. А рассылку он на iPhone
+		не слышит и не шлёт — на неё нужен com.apple.developer.networking.multicast,
+		который Apple выдаёт по отдельному запросу. Как соседи находятся без неё —
+		в UdpDiscoveryService.
+	-->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>«Чудик» ищет устройства в вашей домашней сети, чтобы показать, кто сейчас онлайн, и передавать сообщения и файлы напрямую.</string>
+
+	<!--
+		Принятое открывается системным просмотром, а в его меню есть «Сохранить
+		изображение». Без этого ключа iOS завершает приложение, когда этот пункт нажмут.
+	-->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>«Чудик» сохранит принятые снимки и видео в «Фото», когда вы об этом попросите.</string>
+
+	<!-- Вместе они показывают принятое в «Файлах»: «На iPhone» → «Чудик». -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+</dict>
+</plist>

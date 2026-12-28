@@ -12,18 +12,42 @@ public sealed class TcpListenerService : IDisposable
     private readonly Socket _socket;
     private readonly SemaphoreSlim _slots = new(ProtocolConstants.MaxConcurrentInbound);
 
-    public TcpListenerService()
+    /// <param name="preferredPort">
+    /// Порт, на котором хотелось бы слушать: вернувшись, Чудик занимает прежний, и адрес,
+    /// который соседи о нём помнят, остаётся верным. Занят — берём любой. 0 — всё равно какой.
+    /// </param>
+    public TcpListenerService(int preferredPort = 0)
     {
-        _socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-
         // Порт эфемерный: фиксированный не дал бы запустить два экземпляра на одной машине,
         // а это основной стенд для отладки. Фактический порт едет в ANNOUNCE.
         // ReuseAddress на TCP сознательно не ставим — на Windows он позволяет чужому
         // процессу перехватить порт.
-        _socket.Bind(new IPEndPoint(IPAddress.Any, 0));
-        _socket.Listen(128);
+        try
+        {
+            _socket = Listen(preferredPort);
+        }
+        catch (SocketException) when (preferredPort != 0)
+        {
+            _socket = Listen(0);
+        }
 
         Port = ((IPEndPoint)_socket.LocalEndPoint!).Port;
+    }
+
+    private static Socket Listen(int port)
+    {
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+            socket.Bind(new IPEndPoint(IPAddress.Any, port));
+            socket.Listen(128);
+            return socket;
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
     }
 
     public int Port { get; }
@@ -70,9 +94,9 @@ public sealed class TcpListenerService : IDisposable
         }
     }
 
-    public void Dispose()
-    {
-        _socket.Dispose();
-        _slots.Dispose();
-    }
+    /// <remarks>
+    /// Семафор не закрываем: соединения, принятые раньше, переживают слушателя и ещё вернут
+    /// в него свои места. Держать ему нечего, его уберёт сборщик мусора.
+    /// </remarks>
+    public void Dispose() => _socket.Dispose();
 }

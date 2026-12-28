@@ -11,6 +11,7 @@ public class PeerPlatformsTests
     [InlineData("windows", PeerPlatform.Windows)]
     [InlineData("macos", PeerPlatform.MacOs)]
     [InlineData("android", PeerPlatform.Android)]
+    [InlineData("ios", PeerPlatform.Ios)]
     [InlineData("Windows", PeerPlatform.Windows)]
     [InlineData("MACOS", PeerPlatform.MacOs)]
     public void Known_platforms_are_parsed(string raw, PeerPlatform expected)
@@ -23,7 +24,7 @@ public class PeerPlatformsTests
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("linux")]
-    [InlineData("ios")]
+    [InlineData("ipados")]
     [InlineData("windows ")]
     [InlineData("окна")]
     public void Anything_else_is_unknown(string? raw)
@@ -51,6 +52,7 @@ public class PeerPlatformsTests
     [InlineData(PeerPlatform.Windows)]
     [InlineData(PeerPlatform.MacOs)]
     [InlineData(PeerPlatform.Android)]
+    [InlineData(PeerPlatform.Ios)]
     public void A_platform_survives_the_trip_to_the_wire_and_back(PeerPlatform platform)
     {
         Assert.Equal(platform, PeerPlatforms.Parse(PeerPlatforms.Wire(platform)));
@@ -71,6 +73,8 @@ public class PeerPlatformsTests
             expected = PeerPlatform.Windows;
         else if (OperatingSystem.IsMacCatalyst() || OperatingSystem.IsMacOS())
             expected = PeerPlatform.MacOs;
+        else if (OperatingSystem.IsIOS())
+            expected = PeerPlatform.Ios;
 
         Assert.Equal(expected, PeerPlatforms.Local);
     }

@@ -19,8 +19,6 @@ namespace ChudikChat.App.Services;
 /// после создания уже не меняет — на телефонах, где приложение стоит давно,
 /// починить это нечем. Заводить второй канал значит завести и вторую запись
 /// в шторке, а нужен был звук.
-///
-/// На платформах, которых тут нет, метод молчит.
 /// </remarks>
 public static class NotificationSound
 {
@@ -75,6 +73,11 @@ public static class NotificationSound
                 global::Foundation.NSUrl.FromFilename("/System/Library/Sounds/Ping.aiff"));
 
             _macSound?.PlaySystemSound();
+#elif IOS
+            // Настроенный человеком звук iOS приложениям не отдаёт. 1007 — номер сигнала
+            // входящего SMS; Apple номеров не публикует, но этот не меняется с первых версий.
+            // Выключатель звука на iPhone его глушит, и это правильно.
+            new global::AudioToolbox.SystemSound(1007).PlaySystemSound();
 #endif
         }
         catch (Exception)

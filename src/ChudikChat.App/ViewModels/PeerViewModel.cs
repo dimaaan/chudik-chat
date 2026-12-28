@@ -51,7 +51,7 @@ public partial class PeerViewModel : ObservableObject
     /// </remarks>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsWindows))]
-    [NotifyPropertyChangedFor(nameof(IsMacOs))]
+    [NotifyPropertyChangedFor(nameof(IsApple))]
     [NotifyPropertyChangedFor(nameof(IsAndroid))]
     public partial PeerPlatform Platform { get; set; } = PeerPlatform.Unknown;
 
@@ -123,7 +123,8 @@ public partial class PeerViewModel : ObservableObject
     // три фигуры внахлёст, и каждой нужна своя привязка к видимости.
     public bool IsWindows => Platform == PeerPlatform.Windows;
 
-    public bool IsMacOs => Platform == PeerPlatform.MacOs;
+    /// <summary>Mac или iPhone: значок у них один, яблоко.</summary>
+    public bool IsApple => Platform is PeerPlatform.MacOs or PeerPlatform.Ios;
 
     public bool IsAndroid => Platform == PeerPlatform.Android;
 

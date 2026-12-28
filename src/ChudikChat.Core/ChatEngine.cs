@@ -26,7 +26,12 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
     private readonly Dictionary<PeerId, PeerInfo> _peers = [];
 
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _sendLocks = new();
-    private readonly TcpListenerService _listener = new();
+
+    /// <summary>
+    /// Слушатель. Вместе с <see cref="_discovery"/> живёт столько же, сколько движок, — кроме
+    /// iPhone, где сеть закрывают и открывают заново: см. <see cref="SuspendAsync"/>.
+    /// </summary>
+    private volatile TcpListenerService _listener = new();
 
     /// <summary>
     /// Картинки по отпечатку. Читается и пишется ИСКЛЮЧИТЕЛЬНО в цикле событий.
@@ -59,7 +64,20 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
     private volatile IReadOnlyDictionary<PeerId, IReadOnlyList<IPEndPoint>> _routes =
         new Dictionary<PeerId, IReadOnlyList<IPEndPoint>>();
 
-    private readonly UdpDiscoveryService _discovery;
+    private readonly DiscoveryOptions _discoveryOptions;
+    private volatile UdpDiscoveryService _discovery;
+
+    /// <summary>Открывают и закрывают сеть по одному: вернуться можно раньше, чем закончен уход.</summary>
+    private readonly SemaphoreSlim _networkGate = new(1, 1);
+
+    /// <summary>Гасит всё, что держится на открытой сети. null — сеть закрыта.</summary>
+    private CancellationTokenSource? _network;
+
+    /// <summary>
+    /// Токен нынешней сети, а когда она закрыта — прошлой, уже отменённый. Отдельным полем:
+    /// у закрытого источника токен не спросить.
+    /// </summary>
+    private CancellationToken _networkToken;
 
     private volatile string _displayName = DeviceNames.Local();
 
@@ -75,17 +93,37 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
     private Task? _expiryTask;
 
     public ChatEngine()
+        : this(new DiscoveryOptions())
     {
-        _discovery = new UdpDiscoveryService(
-            () => new LocalBeacon(LocalId, _displayName, _listener.Port, _avatar?.Tag, PeerPlatforms.Local),
-            OnObserved,
-            message => Publish(new DiagnosticEvent(message)));
     }
+
+    internal ChatEngine(DiscoveryOptions discovery)
+    {
+        _discoveryOptions = discovery;
+        _discovery = CreateDiscovery();
+        _networkToken = _lifetime.Token;
+    }
+
+    private UdpDiscoveryService CreateDiscovery() => new(
+        () => new LocalBeacon(LocalId, _displayName, _listener.Port, _avatar?.Tag, PeerPlatforms.Local),
+        OnObserved,
+        message => Publish(new DiagnosticEvent(message)),
+        () => _routes.Values.SelectMany(x => x).Select(x => x.Address).Distinct().ToArray(),
+        _discoveryOptions);
 
     /// <summary>Сколько молчания считаем уходом.</summary>
     public static readonly TimeSpan PeerTimeout = TimeSpan.FromSeconds(15);
 
     private static readonly TimeSpan SweepPeriod = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Сколько, уходя из сети, ждём оборванные передачи: причина должна успеть дойти
+    /// до собеседника. Больше нельзя — свёрнутому приложению iOS отпускает секунды.
+    /// </summary>
+    private static readonly TimeSpan SuspendGrace = TimeSpan.FromSeconds(2);
+
+    /// <summary>Почему оборвалась передача, когда приложение ушло в фон.</summary>
+    private const string SuspendedReason = "Чудик свёрнут";
 
     public PeerId LocalId { get; } = PeerId.New();
 
@@ -147,25 +185,117 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
             throw new InvalidOperationException("движок уже запущен");
 
         _loop = Task.Run(() => RunEventLoopAsync(_lifetime.Token), CancellationToken.None);
-        _accept = Task.Run(() => _listener.RunAsync(HandleInboundAsync, _lifetime.Token), CancellationToken.None);
-        _discoveryTask = Task.Run(() => RunDiscoveryAsync(_lifetime.Token), CancellationToken.None);
+        OpenNetwork();
         _expiryTask = Task.Run(() => RunExpiryAsync(_lifetime.Token), CancellationToken.None);
         return Task.CompletedTask;
+    }
+
+    private void OpenNetwork()
+    {
+        _network = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+
+        var ct = _networkToken = _network.Token;
+        var listener = _listener;
+        var discovery = _discovery;
+
+        _accept = Task.Run(() => listener.RunAsync(HandleInboundAsync, ct), CancellationToken.None);
+        _discoveryTask = Task.Run(() => RunDiscoveryAsync(discovery, ct), CancellationToken.None);
     }
 
     /// <summary>
     /// Без поиска соседей Чудик выглядит исправным, просто список пуст. Поэтому о сбое говорим.
     /// </summary>
-    private async Task RunDiscoveryAsync(CancellationToken ct)
+    private async Task RunDiscoveryAsync(UdpDiscoveryService discovery, CancellationToken ct)
     {
         try
         {
-            await _discovery.RunAsync(ct).ConfigureAwait(false);
+            await discovery.RunAsync(ct).ConfigureAwait(false);
         }
         catch (Exception e)
         {
             Publish(new DiagnosticEvent($"поиск собеседников не работает: {e.Message}"));
         }
+    }
+
+    /// <summary>
+    /// Уходит из сети, оставаясь собой: порт закрыт, соседям сказано «пока», идущие
+    /// передачи оборваны с объяснением. Обратно — <see cref="ResumeAsync"/>.
+    /// </summary>
+    /// <remarks>
+    /// Нужно только iPhone. Свёрнутое приложение iOS замораживает целиком, и открытый порт
+    /// тогда хуже закрытого: соединение система ещё примет, а ответить некому, и собеседник
+    /// ждёт до таймаута вместо честного «не в сети». Да и сам порт система вправе отобрать.
+    ///
+    /// Предложение, на которое человек ещё не ответил, уход переживает: свернуть Чудика
+    /// с вопросом на экране, вернуться и нажать «Принять» — обычное дело, а отправитель
+    /// ждёт пять минут. Уцелеет ли за это время соединение, решает уже система.
+    /// </remarks>
+    public async Task SuspendAsync()
+    {
+        await _networkGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_network is not { } network || _lifetime.IsCancellationRequested)
+                return;
+
+            await network.CancelAsync().ConfigureAwait(false);
+
+            var interrupted = _transfers.Values
+                .Where(x => x.Cancellation is { IsCancellationRequested: true })
+                .Select(x => x.Finished.Task)
+                .ToArray();
+
+            await CloseNetworkAsync().ConfigureAwait(false);
+            await Task.WhenAny(Task.WhenAll(interrupted), Task.Delay(SuspendGrace)).ConfigureAwait(false);
+
+            network.Dispose();
+            _network = null;
+        }
+        finally
+        {
+            _networkGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Возвращает в сеть после <see cref="SuspendAsync"/>, по возможности на прежний порт.
+    /// <c>false</c> — возвращаться не пришлось: из сети не уходили.
+    /// </summary>
+    public async Task<bool> ResumeAsync()
+    {
+        await _networkGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_loop is null || _network is not null || _lifetime.IsCancellationRequested)
+                return false;
+
+            _listener = new TcpListenerService(_listener.Port);
+            _discovery = CreateDiscovery();
+            OpenNetwork();
+            return true;
+        }
+        finally
+        {
+            _networkGate.Release();
+        }
+    }
+
+    /// <summary>Дожидается, пока сеть, чей токен уже отменён, закроется и попрощается с соседями.</summary>
+    private async Task CloseNetworkAsync()
+    {
+        _listener.Dispose();
+
+        await QuietlyAsync(_accept).ConfigureAwait(false);
+        await QuietlyAsync(_discoveryTask).ConfigureAwait(false);
+
+        _discovery.Dispose();
+    }
+
+    /// <summary>Остановка не должна падать.</summary>
+    private static async Task QuietlyAsync(Task? task)
+    {
+        if (task is not null)
+            await task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
     }
 
     /// <summary>Интерфейсы, на которых сейчас ведётся обнаружение.</summary>
@@ -177,11 +307,20 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
     /// </summary>
     public async Task RefreshPeersAsync(CancellationToken ct = default)
     {
-        await _discovery.HelloAsync(ct).ConfigureAwait(false);
-
-        var probed = await _discovery.SweepAsync(ct).ConfigureAwait(false);
+        var probed = await LookAroundAsync(ct).ConfigureAwait(false);
         if (probed > 0)
             Publish(new DiagnosticEvent($"опросил {probed} адрес(ов) в подсети"));
+    }
+
+    /// <summary>
+    /// То же, но молча: так оглядывается само приложение, вернувшись на экран, а не человек.
+    /// Возвращает, скольких адресов удалось спросить.
+    /// </summary>
+    public async Task<int> LookAroundAsync(CancellationToken ct = default)
+    {
+        var discovery = _discovery;
+        await discovery.HelloAsync(ct).ConfigureAwait(false);
+        return await discovery.SweepAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>Известные пиры. Слепок, безопасный для чтения из любого потока.</summary>
@@ -338,11 +477,12 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
             Peer = peer,
             Direction = TransferDirection.Outgoing,
             RootName = source.RootName,
+            Network = _networkToken,
         };
 
         _transfers[tracker.Id] = tracker;
 
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct, tracker.Network);
         tracker.Cancellation = cts;
 
         try
@@ -374,7 +514,7 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
                 catch (Exception e)
                 {
                     if (tracker.CancelRequested || cts.IsCancellationRequested)
-                        return Finish(tracker, TransferState.Cancelled, "отменено");
+                        return FinishInterrupted(tracker);
 
                     lastError = e.Message;
                     Publish(new DiagnosticEvent($"{endpoint}: не удалось соединиться для передачи — {e.Message}"));
@@ -398,13 +538,31 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
         }
         catch (Exception e)
         {
+            if (WasSuspended(tracker))
+                return FinishInterrupted(tracker);
+
             return Finish(tracker, tracker.CancelRequested ? TransferState.Cancelled : TransferState.Failed, e.Message);
         }
         finally
         {
             _transfers.TryRemove(tracker.Id, out _);
+            tracker.Finished.TrySetResult();
         }
     }
+
+    /// <summary>Передачу оборвал уход из сети, а не человек и не закрытие Чудика.</summary>
+    private bool WasSuspended(TransferTracker tracker) =>
+        tracker.Network.IsCancellationRequested
+        && !tracker.CancelRequested
+        && !_lifetime.IsCancellationRequested;
+
+    /// <summary>
+    /// Итог передачи, которую прервал токен. Уход из сети за «отменено» не выдаём:
+    /// человек ничего не отменял и должен видеть, что случилось.
+    /// </summary>
+    private TransferProgress FinishInterrupted(TransferTracker tracker) => WasSuspended(tracker)
+        ? Finish(tracker, TransferState.Failed, SuspendedReason)
+        : Finish(tracker, TransferState.Cancelled, "отменено");
 
     /// <summary>
     /// Передача по уже установленному соединению. Её исход окончательный, каким бы он ни был:
@@ -451,7 +609,7 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
             // OperationCanceledException, бывает и IOException, — решает намерение,
             // а не тип исключения.
             if (tracker.CancelRequested || ct.IsCancellationRequested)
-                return Finish(tracker, TransferState.Cancelled, "отменено");
+                return FinishInterrupted(tracker);
 
             Publish(new DiagnosticEvent($"{endpoint}: передача не удалась — {e.Message}"));
             return Finish(tracker, TransferState.Failed, e.Message);
@@ -498,9 +656,12 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
             return;
         }
 
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+        // Пока человек не ответил, предложение держится движком, а не сетью: уход в фон
+        // оно переживает. С нынешней сетью связываем уже принятое — ниже.
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         tracker.Cancellation = cts;
 
+        var network = default(CancellationTokenRegistration);
         string? staging = null;
         try
         {
@@ -521,6 +682,9 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
                 Finish(tracker, TransferState.Declined, decision.Reason);
                 return;
             }
+
+            tracker.Network = _networkToken;
+            network = tracker.Network.Register(cts.Cancel);
 
             var peerFolder = ReceivedLayout.PeerFolder(decision.DestinationRoot ?? DownloadRoot, displayName);
             staging = ReceivedLayout.CreateStaging(peerFolder, tracker.RootName);
@@ -568,12 +732,14 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
             // поэтому её можно снести целиком, не разбирая, что успело записаться.
             TryDeleteFolder(staging);
 
-            var cancelled = tracker.CancelRequested || cts.IsCancellationRequested;
-            Finish(tracker, cancelled ? TransferState.Cancelled : TransferState.Failed, e.Message);
+            var suspended = WasSuspended(tracker);
+            var cancelled = !suspended && (tracker.CancelRequested || cts.IsCancellationRequested);
+            var reason = suspended ? SuspendedReason : e.Message;
+
+            Finish(tracker, cancelled ? TransferState.Cancelled : TransferState.Failed, reason);
 
             // Отправитель должен узнать, почему передача не дошла, — и при отмене тоже:
             // иначе у него остаётся только «удалённый хост разорвал соединение».
-            var reason = e.Message;
             if (cancelled)
                 reason = _lifetime.IsCancellationRequested ? "Чудик закрыт" : "приём отменён";
 
@@ -581,7 +747,9 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
         }
         finally
         {
+            await network.DisposeAsync().ConfigureAwait(false);
             _transfers.TryRemove(tracker.Id, out _);
+            tracker.Finished.TrySetResult();
         }
     }
 
@@ -1145,6 +1313,12 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
 
         public CancellationTokenSource? Cancellation { get; set; }
 
+        /// <summary>Сеть, на которой держится передача. По умолчанию — ни на какой.</summary>
+        public CancellationToken Network { get; set; }
+
+        /// <summary>Исполняется, когда итог объявлен и собеседнику больше нечего сказать.</summary>
+        public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public volatile bool CancelRequested;
 
         public void AddBytes(long count) => Interlocked.Add(ref _transferred, count);
@@ -1196,24 +1370,22 @@ public sealed class ChatEngine : IAsyncDisposable, IExchangeSink
     {
         await _lifetime.CancelAsync().ConfigureAwait(false);
         _events.Writer.TryComplete();
-        _listener.Dispose();
 
-        foreach (var task in new[] { _loop, _accept, _discoveryTask, _expiryTask })
+        // Через тот же затвор, что уход и возвращение: иначе вернувшаяся в этот миг сеть
+        // осталась бы открытой. После отмены _lifetime открыть её заново уже нельзя.
+        await _networkGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            if (task is null)
-                continue;
+            await QuietlyAsync(_loop).ConfigureAwait(false);
+            await CloseNetworkAsync().ConfigureAwait(false);
+            await QuietlyAsync(_expiryTask).ConfigureAwait(false);
 
-            try
-            {
-                await task.ConfigureAwait(false);
-            }
-            catch
-            {
-                // Остановка не должна падать.
-            }
+            _network?.Dispose();
         }
-
-        _discovery.Dispose();
+        finally
+        {
+            _networkGate.Release();
+        }
 
         foreach (var gate in _sendLocks.Values)
             gate.Dispose();

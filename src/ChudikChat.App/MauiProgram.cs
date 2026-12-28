@@ -35,6 +35,9 @@ public static class MauiProgram
 		builder.Services.AddSingleton<MainViewModel>();
 		builder.Services.AddSingleton<MainPage>();
 		builder.Services.AddTransient<AppShell>();
+#if IOS
+		builder.Services.AddSingleton<Platforms.iOS.OffScreen>();
+#endif
 
 		// Transient, в отличие от главной страницы: состояния у «О программе» нет,
 		// и держать её живой между показами незачем.

@@ -85,6 +85,10 @@ public static class InterfaceScanner
                 continue;
             }
 
+            // Сотовая связь iPhone. Соседи там — чужие абоненты, искать среди них некого.
+            if (nic.Name.StartsWith("pdp_ip", StringComparison.Ordinal))
+                continue;
+
             int index;
             IPInterfaceProperties properties;
             try

@@ -7,6 +7,9 @@ namespace ChudikChat.App.Services;
 /// Движок на всё время работы приложения. Живёт отдельно от страниц и их жизненного цикла:
 /// поворот экрана или сворачивание не должны рвать сокеты.
 /// </summary>
+/// <remarks>
+/// На iPhone сворачивание их всё же рвёт, но намеренно и по правилам — см. <c>OffScreen</c>.
+/// </remarks>
 public sealed class ChatSession : IAsyncDisposable
 {
     private readonly SemaphoreSlim _startGate = new(1, 1);

@@ -19,17 +19,24 @@ namespace ChudikChat.Core.Discovery;
 /// с ReuseAddress multicast получают все сокеты, а unicast и broadcast — ровно один.
 /// Без этого два экземпляра на одной машине не увидели бы друг друга, а это
 /// основной стенд для отладки.
+///
+/// На iPhone рассылки нет, ни своей, ни чужой, — см. <see cref="DiscoveryOptions.UnicastOnly"/>.
+/// Там вместо объявлений работает <see cref="CallLoopAsync"/>.
 /// </remarks>
 public sealed class UdpDiscoveryService : IDisposable
 {
-    private static readonly TimeSpan AnnouncePeriod = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan AdapterPoll = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan AdapterDebounce = TimeSpan.FromMilliseconds(750);
+
+    /// <summary>Самая длинная пауза между обходами: столько ждёт появления в списке новый сосед.</summary>
+    private static readonly TimeSpan LongestSweepPause = TimeSpan.FromSeconds(20);
 
     private readonly IPAddress _group = IPAddress.Parse(ProtocolConstants.MulticastGroup);
     private readonly Func<LocalBeacon> _beacon;
     private readonly Action<DiscoveryObservation> _observed;
     private readonly Action<string> _diagnostic;
+    private readonly Func<IReadOnlyCollection<IPAddress>> _known;
+    private readonly DiscoveryOptions _options;
 
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly SemaphoreSlim _adapterSignal = new(0, 1);
@@ -49,14 +56,25 @@ public sealed class UdpDiscoveryService : IDisposable
     private volatile IReadOnlyList<NetworkAdapter> _adapters = [];
     private NetworkAddressChangedEventHandler? _addressChanged;
 
+    /// <summary>Последняя жалоба на обход подсети. Одну и ту же подряд не повторяем.</summary>
+    private string? _sweepTrouble;
+
+    /// <param name="known">
+    /// Адреса соседей, которых движок уже знает. Нужны только без рассылки: там каждому
+    /// из них приходится напоминать о себе отдельно.
+    /// </param>
     public UdpDiscoveryService(
         Func<LocalBeacon> beacon,
         Action<DiscoveryObservation> observed,
-        Action<string> diagnostic)
+        Action<string> diagnostic,
+        Func<IReadOnlyCollection<IPAddress>>? known = null,
+        DiscoveryOptions? options = null)
     {
         _beacon = beacon;
         _observed = observed;
         _diagnostic = diagnostic;
+        _known = known ?? (static () => []);
+        _options = options ?? new DiscoveryOptions();
     }
 
     /// <summary>Интерфейсы, на которых сейчас ведётся обнаружение.</summary>
@@ -68,6 +86,12 @@ public sealed class UdpDiscoveryService : IDisposable
         _tx = CreateSendSocket();
 
         RefreshAdapters();
+
+        if (_options.UnicastOnly)
+        {
+            await RunUnicastAsync(_rx, _tx, ct).ConfigureAwait(false);
+            return;
+        }
 
         _addressChanged = (_, _) =>
         {
@@ -102,57 +126,171 @@ public sealed class UdpDiscoveryService : IDisposable
         }
     }
 
+    /// <summary>
+    /// То же, но без рассылки. На смену адреса здесь не подписываемся: подписка .NET стоит
+    /// на SCDynamicStore, а он есть только на macOS. Смену замечает сам <see cref="CallLoopAsync"/>.
+    /// </summary>
+    private async Task RunUnicastAsync(Socket rx, Socket tx, CancellationToken ct)
+    {
+        try
+        {
+            await Task.WhenAll(
+                ReceiveLoopAsync(rx, ct),
+                ReceiveLoopAsync(tx, ct),
+                CallLoopAsync(ct)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Штатная остановка.
+        }
+        finally
+        {
+            await SayGoodbyeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Поиск соседей и напоминание о себе там, где рассылки нет.
+    /// </summary>
+    /// <remarks>
+    /// Знакомым раз в четыре секунды уходит HELLO, а не объявление. Объявлений самих соседей
+    /// здесь не слышно, они идут рассылкой, а на HELLO сосед отвечает лично — и этот ответ
+    /// единственное, по чему видно, что он ещё в сети. Ему же наш HELLO заменяет объявление.
+    ///
+    /// Незнакомых ищем обходом подсети: сразу, потом через 2, 4, 8 и 16 секунд, дальше каждые
+    /// двадцать. Начало частое, потому что первый обход может пропасть целиком: на нём iOS
+    /// спрашивает разрешение на локальную сеть и, пока вопрос на экране, отправлять не даёт.
+    ///
+    /// Сменился адрес — всё сначала: в новой сети и соседи новые.
+    /// </remarks>
+    private async Task CallLoopAsync(CancellationToken ct)
+    {
+        var pause = _options.FirstSweepPause;
+        var sweepAt = Now;
+
+        while (!ct.IsCancellationRequested)
+        {
+            var before = _adapters;
+            RefreshAdapters();
+
+            if (!_adapters.SequenceEqual(before))
+            {
+                pause = _options.FirstSweepPause;
+                sweepAt = Now;
+            }
+
+            if (Now >= sweepAt)
+            {
+                ReportSweep(await SendToEachAsync(DiscoveryKind.Hello, Neighbours(), ct).ConfigureAwait(false));
+
+                sweepAt = Now + pause;
+                pause = pause * 2 < LongestSweepPause ? pause * 2 : LongestSweepPause;
+            }
+
+            await SendToEachAsync(DiscoveryKind.Hello, _known(), ct).ConfigureAwait(false);
+
+            var untilSweep = sweepAt - Now;
+            var wait = Jittered(_options.AnnouncePeriod);
+            if (untilSweep < wait)
+                wait = untilSweep > TimeSpan.Zero ? untilSweep : TimeSpan.Zero;
+
+            await Task.Delay(wait, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Говорит, почему искать не получается. На iPhone пустой список иначе не объяснить:
+    /// запрет на локальную сеть выглядит точно так же, как сеть, где никого нет.
+    /// </summary>
+    private void ReportSweep(SendTally tally)
+    {
+        var trouble = tally switch
+        {
+            { Sent: 0, Failed: 0 } => "нет локальной сети, искать собеседников негде",
+            { Sent: 0 } => $"не могу обратиться ни к одному адресу в сети ({tally.LastError})",
+            _ => null,
+        };
+
+        if (trouble is not null && trouble != _sweepTrouble)
+            _diagnostic(trouble);
+
+        _sweepTrouble = trouble;
+    }
+
+    /// <summary>Монотонные часы: перевод системного времени обходы не сдвигает.</summary>
+    private static TimeSpan Now => TimeSpan.FromMilliseconds(Environment.TickCount64);
+
     /// <summary>Разослать HELLO немедленно — например, когда пользователь нажал «обновить».</summary>
-    public Task HelloAsync(CancellationToken ct) => BroadcastAsync(DiscoveryKind.Hello, ct);
+    public Task HelloAsync(CancellationToken ct) => TellAsync(DiscoveryKind.Hello, ct);
 
     /// <summary>Сколько адресов в подсети готовы обойти поштучно.</summary>
     private const int MaxSweepHosts = 1022;
 
+    /// <summary>Маска /24: 254 соседа. Докуда сужаем обход, когда подсеть больше <see cref="MaxSweepHosts"/>.</summary>
+    private const uint NarrowMask = 0xFFFFFF00;
+
     /// <summary>
     /// Обход подсети поштучно — запасной путь, когда в сети зарезана многоадресная рассылка.
+    /// На iPhone он же и основной.
     /// </summary>
     /// <remarks>
     /// Обходим UDP, а не TCP: слушающий порт у каждого пира эфемерный и заранее неизвестен,
     /// зато порт обнаружения фиксирован. Пир, получивший такой HELLO, ответит одноадресно
     /// на наш эфемерный порт — ровно как на обычное приветствие.
     /// </remarks>
-    public async Task<int> SweepAsync(CancellationToken ct)
+    public async Task<int> SweepAsync(CancellationToken ct) =>
+        (await SendToEachAsync(DiscoveryKind.Hello, Neighbours(), ct).ConfigureAwait(false)).Sent;
+
+    private IEnumerable<IPAddress> Neighbours() =>
+        from adapter in _adapters
+        from address in HostsOf(adapter)
+        where !address.Equals(adapter.Address)
+        select address;
+
+    private async Task<SendTally> SendToEachAsync(
+        DiscoveryKind kind,
+        IEnumerable<IPAddress> addresses,
+        CancellationToken ct)
     {
         var socket = _tx;
         if (socket is null)
-            return 0;
+            return default;
 
-        var payload = Serialize(DiscoveryKind.Hello);
-        var probed = 0;
+        var payload = Serialize(kind);
+        var tally = default(SendTally);
 
-        foreach (var adapter in _adapters)
+        foreach (var address in addresses)
         {
-            foreach (var address in HostsOf(adapter))
+            ct.ThrowIfCancellationRequested();
+
+            try
             {
-                ct.ThrowIfCancellationRequested();
+                await socket
+                    .SendToAsync(payload, SocketFlags.None, new IPEndPoint(address, ProtocolConstants.DiscoveryPort), ct)
+                    .ConfigureAwait(false);
 
-                if (address.Equals(adapter.Address))
-                    continue;
-
-                try
-                {
-                    await socket
-                        .SendToAsync(payload, SocketFlags.None, new IPEndPoint(address, ProtocolConstants.DiscoveryPort), ct)
-                        .ConfigureAwait(false);
-
-                    probed++;
-                }
-                catch (Exception e) when (e is SocketException or ObjectDisposedException)
-                {
-                    // Один недостижимый адрес не повод прекращать обход.
-                }
+                tally.Sent++;
+            }
+            catch (Exception e) when (e is SocketException or ObjectDisposedException)
+            {
+                // Один недостижимый адрес не повод прекращать обход.
+                tally.Failed++;
+                tally.LastError = (e as SocketException)?.SocketErrorCode ?? SocketError.OperationAborted;
             }
         }
 
-        return probed;
+        return tally;
     }
 
-    private static IEnumerable<IPAddress> HostsOf(NetworkAdapter adapter)
+    /// <summary>Сколько адресов приняли датаграмму, а сколько — нет, и почему.</summary>
+    private struct SendTally
+    {
+        public int Sent;
+        public int Failed;
+        public SocketError LastError;
+    }
+
+    private IEnumerable<IPAddress> HostsOf(NetworkAdapter adapter)
     {
         var address = ToUInt32(adapter.Address);
         var mask = ToUInt32(adapter.Mask);
@@ -160,8 +298,18 @@ public sealed class UdpDiscoveryService : IDisposable
         // Собственный адрес подсети и широковещательный — не соседи. У масок /31 и /32
         // за их вычетом не остаётся никого.
         var hosts = ~mask < 2 ? 0 : ~mask - 1;
-        if (hosts is 0 or > MaxSweepHosts)
+        if (hosts == 0)
             yield break;
+
+        if (hosts > MaxSweepHosts)
+        {
+            if (!_options.UnicastOnly)
+                yield break;
+
+            // Без рассылки обход — единственный способ кого-то найти, поэтому в большой
+            // сети обходим хотя бы ближайших. Остальных можно добавить по адресу.
+            mask = NarrowMask;
+        }
 
         var network = address & mask;
         var broadcast = network | ~mask;
@@ -214,15 +362,16 @@ public sealed class UdpDiscoveryService : IDisposable
 
     private Socket CreateSendSocket()
     {
-        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp)
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+
+        if (!_options.UnicastOnly)
         {
-            EnableBroadcast = true,
-        };
+            socket.EnableBroadcast = true;
+            socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 1);
 
-        socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 1);
-
-        // Без петли два экземпляра на одной машине не услышали бы друг друга.
-        socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastLoopback, true);
+            // Без петли два экземпляра на одной машине не услышали бы друг друга.
+            socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastLoopback, true);
+        }
 
         SuppressConnectionReset(socket);
         socket.Bind(new IPEndPoint(IPAddress.Any, 0));
@@ -252,10 +401,10 @@ public sealed class UdpDiscoveryService : IDisposable
 
     private void RefreshAdapters()
     {
-        var adapters = InterfaceScanner.ScanPreferred();
+        var adapters = _options.Adapters();
         _adapters = adapters;
 
-        if (_rx is null)
+        if (_rx is null || _options.UnicastOnly)
             return;
 
         foreach (var adapter in adapters)
@@ -309,13 +458,19 @@ public sealed class UdpDiscoveryService : IDisposable
 
         while (!ct.IsCancellationRequested)
         {
-            // Джиттер, чтобы десяток устройств не объявлялся в один и тот же миг.
-            var jitter = 0.8 + (Random.Shared.NextDouble() * 0.4);
-            await Task.Delay(AnnouncePeriod * jitter, ct).ConfigureAwait(false);
+            await Task.Delay(Jittered(_options.AnnouncePeriod), ct).ConfigureAwait(false);
 
             await BroadcastAsync(DiscoveryKind.Announce, ct).ConfigureAwait(false);
         }
     }
+
+    /// <summary>Джиттер, чтобы десяток устройств не объявлялся в один и тот же миг.</summary>
+    private static TimeSpan Jittered(TimeSpan period) => period * (0.8 + (Random.Shared.NextDouble() * 0.4));
+
+    /// <summary>Сказать всем: рассылкой, а где её нет — каждому знакомому отдельно.</summary>
+    private Task TellAsync(DiscoveryKind kind, CancellationToken ct) => _options.UnicastOnly
+        ? SendToEachAsync(kind, _known(), ct)
+        : BroadcastAsync(kind, ct);
 
     private async Task BroadcastAsync(DiscoveryKind kind, CancellationToken ct)
     {
@@ -363,7 +518,7 @@ public sealed class UdpDiscoveryService : IDisposable
         try
         {
             using var brief = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
-            await BroadcastAsync(DiscoveryKind.Bye, brief.Token).ConfigureAwait(false);
+            await TellAsync(DiscoveryKind.Bye, brief.Token).ConfigureAwait(false);
         }
         catch
         {
