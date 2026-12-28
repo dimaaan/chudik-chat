@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Идентификатор обязан начинаться с идентификатора приложения. -->
+	<key>CFBundleIdentifier</key>
+	<string>com.chudik.chat.share</string>
+	<key>CFBundleName</key>
+	<string>ChudikShare</string>
+	<!-- Под этим именем расширение видно в меню «Поделиться». Значок система берёт у приложения. -->
+	<key>CFBundleDisplayName</key>
+	<string>Чудик</string>
+	<key>CFBundleExecutable</key>
+	<string>ChudikShare</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundlePackageType</key>
+	<string>XPC!</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>MacOSX</string>
+	</array>
+	<!-- Обе версии при сборке заменяются версией приложения. -->
+	<key>CFBundleShortVersionString</key>
+	<string>0</string>
+	<key>CFBundleVersion</key>
+	<string>0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.share-services</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>ShareViewController</string>
+		<key>NSExtensionAttributes</key>
+		<dict>
+			<!--
+				Показываться, только когда всё, чем делятся, — файлы и папки на диске.
+				Готовое правило NSExtensionActivationSupportsFileWithMaxCount пустило бы
+				и данные без файла, а их Чудику открыть нечем.
+			-->
+			<key>NSExtensionActivationRule</key>
+			<string>SUBQUERY(extensionItems, $item, $item.attachments.@count &gt; 0 AND SUBQUERY($item.attachments, $file, ANY $file.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url").@count == $item.attachments.@count).@count == extensionItems.@count</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

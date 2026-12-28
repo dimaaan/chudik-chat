@@ -184,4 +184,43 @@
 		<ProjectReference Include="..\ChudikChat.Core\ChudikChat.Core.csproj" />
 	</ItemGroup>
 
+	<!--
+		«Поделиться» на macOS: расширение на Swift, которое лежит внутри Чудик.app.
+
+		В бандл его кладёт и подписывает сам SDK — по AdditionalAppExtensions. Собрать
+		бандл расширения он не умеет, это делает цель ниже. Только на Mac: под Windows
+		цель maccatalyst тоже собирается, но компилятора Swift там нет.
+	-->
+	<PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst' and $([MSBuild]::IsOSPlatform('osx'))">
+		<ShareExtensionSource>$(MSBuildProjectDirectory)/Platforms/MacCatalyst/ShareExtension/</ShareExtensionSource>
+		<ShareExtensionOutput>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/share-extension</ShareExtensionOutput>
+	</PropertyGroup>
+
+	<ItemGroup Condition="'$(ShareExtensionOutput)' != ''">
+		<AdditionalAppExtensions Include="$(ShareExtensionOutput)">
+			<Name>ChudikShare</Name>
+			<BuildOutput>.</BuildOutput>
+			<CodesignEntitlements>$(ShareExtensionSource)ShareExtension.entitlements</CodesignEntitlements>
+		</AdditionalAppExtensions>
+	</ItemGroup>
+
+	<Target Name="BuildShareExtension" BeforeTargets="_ExtendAppExtensionReferences" Condition="'$(ShareExtensionOutput)' != ''">
+		<PropertyGroup>
+			<_ShareContents>$(ShareExtensionOutput)/ChudikShare.appex/Contents</_ShareContents>
+			<_SharePlist>$(_ShareContents)/Info.plist</_SharePlist>
+		</PropertyGroup>
+
+		<!-- Папка каждый раз новая: по её дате SDK решает, копировать ли расширение в бандл. -->
+		<RemoveDir Directories="$(ShareExtensionOutput)" />
+		<MakeDir Directories="$(_ShareContents)/MacOS" />
+
+		<!-- У расширения нет своей функции main: точка входа — NSExtensionMain из Foundation. -->
+		<Exec Command="xcrun --sdk macosx swiftc -O -target arm64-apple-macos14.0 -application-extension -parse-as-library -module-name ChudikShare -Xlinker -e -Xlinker _NSExtensionMain &quot;$(ShareExtensionSource)ShareViewController.swift&quot; -o &quot;$(_ShareContents)/MacOS/ChudikShare&quot;" />
+
+		<!-- Версия расширения обязана совпадать с версией приложения. -->
+		<Copy SourceFiles="$(ShareExtensionSource)ShareExtension-Info.plist" DestinationFiles="$(_SharePlist)" />
+		<Exec Command="plutil -replace CFBundleShortVersionString -string &quot;$(ApplicationDisplayVersion)&quot; &quot;$(_SharePlist)&quot;" />
+		<Exec Command="plutil -replace CFBundleVersion -string &quot;$(ApplicationVersion)&quot; &quot;$(_SharePlist)&quot;" />
+	</Target>
+
 </Project>

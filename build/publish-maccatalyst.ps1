@@ -20,7 +20,8 @@
     доступ к «Загрузкам» разрешён. Так было до 2.3.18 включительно, поэтому
     ниже подпись проверяется и на это. Для Mac App Store песочница обязательна,
     и там понадобятся отдельный файл прав и ветка для DownloadRoot
-    в PlatformEnvironment.
+    в PlatformEnvironment. Расширение «Поделиться» внутри бандла, напротив,
+    без песочницы не работает; права у него свои, и они тоже проверяются.
 
     Собирается только на самом Mac: Xcode на других платформах нет.
 
@@ -153,6 +154,20 @@ if ($entitlements -like '*com.apple.security.app-sandbox*') {
 }
 
 Write-Host '  подпись ad-hoc на месте, права тоже'
+
+# Расширение «Поделиться». У него всё наоборот: без песочницы macOS его не загрузит,
+# и Чудик молча пропадёт из меню «Поделиться» — сборка об этом не скажет.
+$appex = [IO.Path]::Combine($app.FullName, 'Contents', 'PlugIns', 'ChudikShare.appex')
+if (-not (Test-Path $appex)) { throw 'в бандле нет расширения ChudikShare.appex — Чудика не будет в «Поделиться»' }
+
+Remove-Item $entFile -ErrorAction SilentlyContinue
+codesign -d --entitlements $entFile --xml $appex 2>$null
+
+if (-not (Test-Path $entFile) -or (Get-Content $entFile -Raw) -notlike '*com.apple.security.app-sandbox*') {
+    throw 'у расширения «Поделиться» нет com.apple.security.app-sandbox — macOS его не загрузит'
+}
+
+Write-Host '  расширение «Поделиться» на месте, в песочнице'
 
 Step 'Сборка образа'
 

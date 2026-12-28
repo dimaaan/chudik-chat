@@ -70,5 +70,30 @@
 		<string>_chudik._tcp</string>
 		<string>_chudik._udp</string>
 	</array>
+
+	<!--
+		Чудик умеет «открыть» любой файл и папку — то есть предложить их отправить.
+		Нужно это расширению «Поделиться»: файлы оно передаёт именно так. None — чтобы
+		Чудик не становился программой по умолчанию ни для чего.
+	-->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Файл или папка</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>None</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.item</string>
+				<string>public.folder</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Файлы отдаются на своём месте, а не копией. -->
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 </dict>
 </plist>
