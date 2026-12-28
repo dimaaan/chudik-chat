@@ -157,12 +157,14 @@ public sealed class UdpDiscoveryService : IDisposable
         var address = ToUInt32(adapter.Address);
         var mask = ToUInt32(adapter.Mask);
 
+        // Собственный адрес подсети и широковещательный — не соседи. У масок /31 и /32
+        // за их вычетом не остаётся никого.
+        var hosts = ~mask < 2 ? 0 : ~mask - 1;
+        if (hosts is 0 or > MaxSweepHosts)
+            yield break;
+
         var network = address & mask;
         var broadcast = network | ~mask;
-
-        var count = broadcast - network;
-        if (count is 0 or > MaxSweepHosts)
-            yield break;
 
         for (var host = network + 1; host < broadcast; host++)
             yield return ToAddress(host);
